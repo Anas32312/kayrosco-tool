@@ -58,6 +58,7 @@ export class AdaptiveRateLimiter {
 export class RateLimiters {
   private readonly limiters = new Map<string, AdaptiveRateLimiter>();
   private readonly overrides = new Map<string, Partial<RateLimitOptions>>();
+  private readonly ceilings = new Map<string, number>();
 
   constructor(
     private readonly defaults: RateLimitOptions = DEFAULT_RATE_LIMIT,
@@ -74,17 +75,40 @@ export class RateLimiters {
   for(key: string): AdaptiveRateLimiter {
     let limiter = this.limiters.get(key);
     if (!limiter) {
-      limiter = new AdaptiveRateLimiter({ ...this.defaults, ...this.overrides.get(key) }, this.now, this.sleep);
+      limiter = new AdaptiveRateLimiter(this.optionsFor(key), this.now, this.sleep);
       this.limiters.set(key, limiter);
     }
     return limiter;
+  }
+
+  private optionsFor(key: string): RateLimitOptions {
+    const base = { ...this.defaults, ...this.overrides.get(key) };
+    const ceiling = this.ceilings.get(key);
+    if (ceiling === undefined) return base;
+    const maxPerMinute = Math.min(base.maxPerMinute, ceiling);
+    return { ...base, maxPerMinute, minPerMinute: Math.min(base.minPerMinute, maxPerMinute) };
+  }
+
+  /**
+   * A ceiling set by the operator in the panel (calls per minute); undefined removes it.
+   * It can only lower the rate: the code's own ceiling still applies. The adaptive rate
+   * reached so far is kept.
+   */
+  setCeiling(key: string, perMinute: number | undefined): void {
+    const wanted = perMinute !== undefined && Number.isFinite(perMinute) && perMinute > 0 ? perMinute : undefined;
+    if (this.ceilings.get(key) === wanted) return;
+    if (wanted === undefined) this.ceilings.delete(key);
+    else this.ceilings.set(key, wanted);
+    const previous = this.limiters.get(key)?.perMinute;
+    this.limiters.delete(key);
+    if (previous !== undefined) this.for(key).setRate(previous);
   }
 
   /** Current rate of every limiter that is running below its ceiling. */
   snapshot(): Record<string, number> {
     const out: Record<string, number> = {};
     for (const [key, limiter] of this.limiters) {
-      const max = { ...this.defaults, ...this.overrides.get(key) }.maxPerMinute;
+      const max = this.optionsFor(key).maxPerMinute;
       if (limiter.perMinute < max) out[key] = limiter.perMinute;
     }
     return out;

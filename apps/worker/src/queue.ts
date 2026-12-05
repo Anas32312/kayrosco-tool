@@ -1,24 +1,20 @@
 import { createHash } from 'node:crypto';
-import type { Source } from '@hub/core';
+import { COLLECT_JOB_OPTIONS, COLLECT_PRIORITY, COLLECT_QUEUE, type CollectJobPayload, type Source } from '@hub/core';
 import type { RetentionRule } from '@hub/connectors';
 import type { Queue } from 'bullmq';
 
 export const QUEUES = {
   scheduler: 'hub-scheduler',
-  collect: 'hub-collect',
+  collect: COLLECT_QUEUE,
   ingest: 'hub-ingest',
   enrich: 'hub-enrich',
   engagement: 'hub-engagement',
 } as const;
 
 /** Lower number runs first. "Run now" jumps the queue. */
-export const PRIORITY = { runNow: 1, scheduled: 10 } as const;
+export const PRIORITY = COLLECT_PRIORITY;
 
-export interface CollectPayload {
-  tenantId: string;
-  targetId: string;
-  reason: 'schedule' | 'run_now';
-}
+export type CollectPayload = CollectJobPayload;
 
 /**
  * One collected item on its way into the pipeline. The provider payload itself is in
@@ -91,12 +87,7 @@ export class BullJobQueue implements JobQueue {
     await this.collectQueue.add('collect', payload, {
       jobId: options.jobId,
       priority: options.priority,
-      // The router already retries and falls back; a second attempt covers our own faults (database, Redis).
-      attempts: 2,
-      backoff: { type: 'exponential', delay: 30_000 },
-      // Kept for an hour so the same slot cannot be queued twice; failures stay for the dead-letter view.
-      removeOnComplete: { age: 3600, count: 5000 },
-      removeOnFail: { age: 7 * 24 * 3600 },
+      ...COLLECT_JOB_OPTIONS,
     });
     return true;
   }

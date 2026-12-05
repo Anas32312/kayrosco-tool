@@ -11,6 +11,15 @@ import { LoginThrottle } from './auth/login-throttle.js';
 import { APP_CONFIG, loadConfig, type AppConfig } from './config.js';
 import { Database } from './db/database.js';
 import { HealthController } from './health.controller.js';
+import { DashboardController } from './dashboard/dashboard.controller.js';
+import { PlacesController } from './places/places.controller.js';
+import { BullRunQueue, RunQueue } from './queue/run-queue.js';
+import { ReviewController } from './review/review.controller.js';
+import { ReviewService } from './review/review.service.js';
+import { SourcesController } from './sources/sources.controller.js';
+import { SourcesService } from './sources/sources.service.js';
+import { TargetsController } from './targets/targets.controller.js';
+import { TargetsService } from './targets/targets.service.js';
 import { UsersController } from './users/users.controller.js';
 import { UsersService } from './users/users.service.js';
 
@@ -44,6 +53,17 @@ export class UsersModule {}
 @Module({ controllers: [AuditController] })
 export class AuditModule {}
 
+/** What the panel's collection screens use: targets, sources and "Run now". */
+@Module({
+  controllers: [TargetsController, SourcesController],
+  providers: [TargetsService, SourcesService, { provide: RunQueue, useClass: BullRunQueue }],
+})
+export class CollectionModule {}
+
+/** Review queue, place list and dashboard. */
+@Module({ controllers: [ReviewController, PlacesController, DashboardController], providers: [ReviewService] })
+export class ContentModule {}
+
 @Module({
   imports: [
     PlatformModule,
@@ -60,6 +80,8 @@ export class AuditModule {}
     AuthModule,
     UsersModule,
     AuditModule,
+    CollectionModule,
+    ContentModule,
   ],
   controllers: [HealthController],
 })

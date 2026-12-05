@@ -158,6 +158,10 @@ export async function processCollectJob(deps: CollectDeps, payload: CollectPaylo
     });
   }
 
+  // The operator's rate limit from the panel. Limiters are shared by every tenant in
+  // this process (one API key, one IP), so in v1 the last tenant's setting applies.
+  for (const row of rowByKey.values()) deps.shared.limiters.setCeiling(row.key, row.rateLimitPerMinute ?? undefined);
+
   // ---- 3. Route and run. Runs are buffered and written in step 4.
   const recorded: RunRecord[] = [];
   const store: RouterStore = {

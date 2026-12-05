@@ -3,7 +3,7 @@ import { users } from '@hub/db';
 import { ForbiddenException, Injectable, UnauthorizedException, type CanActivate, type ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
-import { eq } from 'drizzle-orm';
+import { eq } from '@hub/db';
 import { Database } from '../db/database.js';
 import { ACCESS_KEY, type Access, type AuthedRequest } from './decorators.js';
 

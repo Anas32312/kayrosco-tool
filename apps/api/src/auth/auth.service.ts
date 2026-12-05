@@ -2,7 +2,7 @@ import { isRole, type Role } from '@hub/core';
 import { hashPassword, users, verifyPassword } from '@hub/db';
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { eq, sql } from 'drizzle-orm';
+import { eq, sql } from '@hub/db';
 import { AuditService } from '../audit/audit.service.js';
 import { Database } from '../db/database.js';
 import type { TokenPayload } from './auth.guard.js';

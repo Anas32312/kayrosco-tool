@@ -1,6 +1,6 @@
 import { auditLog, type Tx } from '@hub/db';
 import { Injectable } from '@nestjs/common';
-import { and, desc, eq, lt, type SQL } from 'drizzle-orm';
+import { and, desc, eq, lt, type SQL } from '@hub/db';
 
 export interface AuditActor {
   tenantId: string;

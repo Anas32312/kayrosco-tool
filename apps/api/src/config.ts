@@ -7,6 +7,10 @@ const schema = z.object({
   JWT_TTL: z.string().regex(/^\d+[smhd]$/, 'JWT_TTL looks like 15m, 8h or 7d').default('8h'),
   API_PORT: z.coerce.number().int().positive().default(4000),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+  /** Needed for "Run now": the API adds jobs to the worker's queue. */
+  REDIS_URL: z.string().min(1).optional(),
+  /** Zero-spend switch, the same variable the worker reads. Only "true" or "1" turn it on. */
+  PAID_SERVICES_ENABLED: z.string().optional(),
 });
 
 export interface AppConfig {
@@ -16,13 +20,16 @@ export interface AppConfig {
   jwtTtl: string;
   port: number;
   logLevel: string;
+  redisUrl: string | undefined;
+  paidServicesEnabled: boolean;
 }
 
 export const APP_CONFIG = Symbol('APP_CONFIG');
 
 /** All secrets come from the environment. Fails fast, naming what is wrong but never the value. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
-  const parsed = schema.safeParse(env);
+  // "NAME=" in an env file means "not set".
+  const parsed = schema.safeParse(Object.fromEntries(Object.entries(env).filter(([, value]) => value !== '')));
   if (!parsed.success) {
     const problems = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
     throw new Error(`Invalid configuration: ${problems}`);
@@ -38,5 +45,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     jwtTtl: v.JWT_TTL,
     port: v.API_PORT,
     logLevel: v.LOG_LEVEL,
+    redisUrl: v.REDIS_URL,
+    paidServicesEnabled: v.PAID_SERVICES_ENABLED === 'true' || v.PAID_SERVICES_ENABLED === '1',
   };
 }

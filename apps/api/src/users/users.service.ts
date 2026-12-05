@@ -1,7 +1,7 @@
 import { canManageRole, type Role } from '@hub/core';
 import { hashPassword, users, type Tx } from '@hub/db';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq } from '@hub/db';
 import { AuditService } from '../audit/audit.service.js';
 import type { AuthUser } from '../auth/decorators.js';
 import { Database } from '../db/database.js';

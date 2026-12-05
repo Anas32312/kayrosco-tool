@@ -3,7 +3,7 @@ import { TestFixtures, dbTestsEnabled, type TestTenant, type TestUser } from '@h
 import { Controller, Get, type INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
-import { desc, eq } from 'drizzle-orm';
+import { desc, eq } from '@hub/db';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../src/app.module.js';

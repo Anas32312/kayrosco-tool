@@ -3,7 +3,7 @@
  * jobs to the queue; workers pull them.
  */
 import type { Capability } from '@hub/connectors';
-import { dataTypeFor, intervalMinutes, nextRunAt, type Source, type WatchTargetKind } from '@hub/core';
+import { dataTypeFor, intervalMinutes, nextRunAt, runNowJobId, type Source, type WatchTargetKind } from '@hub/core';
 import { and, asc, eq, isNull, lte, or, sql, places, tenants, watchTargets, withTenant, type Db } from '@hub/db';
 import { PRIORITY, type JobQueue } from './queue.js';
 
@@ -120,6 +120,6 @@ export async function runNow(deps: Pick<SchedulerDeps, 'db' | 'queue' | 'now'>, 
   return deps.queue.enqueueCollect(
     { tenantId, targetId, reason: 'run_now' },
     // One per second at most, so a double click queues one job.
-    { jobId: `collect-${targetId}-now-${Math.floor(deps.now().getTime() / 1000)}`, priority: PRIORITY.runNow },
+    { jobId: runNowJobId(targetId, deps.now()), priority: PRIORITY.runNow },
   );
 }

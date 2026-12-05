@@ -1,5 +1,5 @@
 import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
-import { sql } from 'drizzle-orm';
+import { sql } from '@hub/db';
 import { Public } from './auth/decorators.js';
 import { Database } from './db/database.js';
 
