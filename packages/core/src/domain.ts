@@ -37,7 +37,8 @@ export type TakedownStatus = (typeof TAKEDOWN_STATUSES)[number];
 /** Takedowns must be completed within this many hours of receipt. */
 export const TAKEDOWN_DEADLINE_HOURS = 72;
 
-export const CATEGORIES = ['beach', 'hiking', 'food', 'nightlife', 'history', 'hotel', 'event'] as const;
+/** The architecture's seven categories, plus "other" for items that fit none of them. */
+export const CATEGORIES = ['beach', 'hiking', 'food', 'nightlife', 'history', 'hotel', 'event', 'other'] as const;
 export type Category = (typeof CATEGORIES)[number];
 
 /** Summary languages: Albanian, English, Italian, German. */

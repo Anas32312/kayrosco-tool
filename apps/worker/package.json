@@ -10,7 +10,8 @@
     "lint": "eslint .",
     "test": "vitest run",
     "start": "node dist/main.js",
-    "live:collect": "tsx scripts/live-collect.ts"
+    "live:collect": "tsx scripts/live-collect.ts",
+    "demo:content": "tsx scripts/demo-content.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",

@@ -13,7 +13,7 @@ Architecture" (4 Dec 2026). Decisions taken while building are in [docs/adr](doc
 | M2 | Connector interface, router, YouTube + Google Places connectors | Done (fixtures synthetic until API keys exist) |
 | M3 | Scheduler, cursors, TikTok via Apify, web connectors | Done (no live provider call yet; browser renderer not run) |
 | M4 | Pipeline: normalise, dedupe, place linking, AI enrichment | Done (free deterministic enrichment by default; Claude provider built, never called) |
-| M5 | Panel: targets, sources, review queue, dashboard | Not started |
+| M5 | Panel: targets, sources, review queue, dashboard | Done (run with pnpm; containers for the apps come with M6) |
 | M6 | Content API, webhooks, alerts, takedowns, deploy scripts | Not started |
 
 ## Zero spend (current rule)
@@ -39,7 +39,7 @@ and `packages/core/test/spend.test.ts`. Details in [ADR 0007](docs/adr/0007-zero
 ```
 apps/api            NestJS admin API (auth, users, audit log). Content API /v1 comes in M6.
 apps/worker         Scheduler, collection jobs, engagement refresh (BullMQ). See apps/worker/README.md
-apps/panel          Next.js control panel (M5)
+apps/panel          Next.js control panel: dashboard, review queue, watch targets, sources
 packages/core       Domain vocabulary and the role/permission matrix
 packages/db         Drizzle schema, SQL migrations, row-level security, seed
 packages/connectors Connector interface, smart router, YouTube, Google Places, TikTok (Apify) and web connectors
@@ -59,6 +59,8 @@ pnpm db:migrate               # creates tables, the hub_app role and row-level s
 pnpm db:seed                  # one tenant, an owner user, 10 Albanian places
 pnpm --filter @hub/api start  # http://127.0.0.1:4000
 pnpm --filter @hub/worker start  # scheduler and collection; see apps/worker/README.md
+pnpm --filter @hub/panel start   # http://127.0.0.1:3000, sign in as the seeded owner; see apps/panel/README.md
+pnpm --filter @hub/worker demo:content   # optional: seven sample items, so the review queue is not empty
 ```
 
 Log in with the seeded owner (`SEED_OWNER_EMAIL` / `SEED_OWNER_PASSWORD` from `.env`):

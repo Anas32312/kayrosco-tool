@@ -21,6 +21,8 @@ export interface EngagementDeps {
   now: () => number;
   /** Items refreshed per tenant per tick. */
   batchLimit?: number;
+  /** Only these tenants. Default: every tenant. */
+  onlyTenants?: readonly string[];
 }
 
 export interface EngagementResult {
@@ -37,7 +39,7 @@ export async function runEngagementTick(deps: EngagementDeps): Promise<Engagemen
   // The router registers these too, but this job may run before any collection job has.
   for (const c of deps.connectors) if (c.quotaLimits) deps.shared.quotas.setLimits(c.id, c.quotaLimits);
 
-  for (const tenantId of await tenantIds(deps.db)) {
+  for (const tenantId of deps.onlyTenants ?? (await tenantIds(deps.db))) {
     const now = new Date(deps.now());
     const due = await withTenant(deps.db, tenantId, async (tx) => {
       const [tenant] = await tx.select({ settings: tenants.settings }).from(tenants).where(eq(tenants.id, tenantId));

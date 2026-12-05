@@ -246,9 +246,30 @@ describe('fake enrichment provider', () => {
 
   it('tells topics and tone apart', async () => {
     const hike = await provider.enrich({ source: 'web', url: 'https://x.example', text: 'The hiking trail from Theth to Valbona crosses the mountain pass in the Albanian Alps. A wonderful hike past a waterfall.', hashtags: [] });
-    expect(hike.category).toBe('nature');
+    expect(hike.category).toBe('hiking');
+    const castle = await provider.enrich({ source: 'web', url: 'https://x.example', text: 'Berat castle and the Ottoman houses of the old town are a UNESCO heritage site in Albania.', hashtags: [] });
+    expect(castle.category).toBe('history');
+    const stay = await provider.enrich({ source: 'web', url: 'https://x.example', text: 'A small hotel in Himara, Albania: the room was clean and the guesthouse next door is cheaper.', hashtags: [] });
+    expect(stay.category).toBe('hotel');
     const complaint = await provider.enrich({ source: 'tiktok', url: 'https://x.example', text: 'The beach in Durres was dirty, crowded and overpriced. Avoid it in August. Albania deserves better.', hashtags: [] });
     expect(complaint.sentiment).toBeLessThan(0);
+  });
+
+  it('uses the one category list shared with the API and the panel', async () => {
+    const core = await import('@hub/core');
+    expect(CATEGORIES).toBe(core.CATEGORIES);
+    expect([...CATEGORIES]).toEqual(['beach', 'hiking', 'food', 'nightlife', 'history', 'hotel', 'event', 'other']);
+  });
+
+  it('says the title once when the text already starts with it', async () => {
+    const title = 'Berat, the city of a thousand windows';
+    const lines = (...parts: string[]) => parts.join(String.fromCharCode(10));
+    const result = await provider.enrich({ source: 'youtube', url: 'https://x.example', title, text: lines(title, 'A walk through the old town of Berat in Albania. #berat'), hashtags: ['berat'] });
+    expect(result.summaries.en).toBe('Berat, the city of a thousand windows. A walk through the old town of Berat in Albania.');
+    const page = await provider.enrich({ source: 'web', url: 'https://x.example', title: 'A weekend in Ksamil', text: lines('A weekend in Ksamil', 'A weekend in Ksamil', 'Ksamil is a small village in Albania.'), hashtags: [] });
+    expect(page.summaries.en).toBe('A weekend in Ksamil. Ksamil is a small village in Albania.');
+    const separate = await provider.enrich({ source: 'youtube', url: 'https://x.example', title: 'Ksamil!', text: 'Three days by the sea in Albania.', hashtags: [] });
+    expect(separate.summaries.en).toBe('Ksamil! Three days by the sea in Albania.');
   });
 
   it('scores off-topic content low and marks it as not relevant', async () => {

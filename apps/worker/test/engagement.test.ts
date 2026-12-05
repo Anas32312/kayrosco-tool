@@ -64,7 +64,7 @@ describe.skipIf(!dbTestsEnabled())('engagement refresh', () => {
     });
     return { connector, asked };
   }
-  const deps = (connectors: Connector[], over: Partial<EngagementDeps> = {}): EngagementDeps => ({ db: app.db, connectors, shared: createSharedState(clock.now, clock.sleep), now: clock.now, ...over });
+  const deps = (connectors: Connector[], over: Partial<EngagementDeps> = {}): EngagementDeps => ({ db: app.db, connectors, shared: createSharedState(clock.now, clock.sleep), now: clock.now, onlyTenants: [tenant.id], ...over });
 
   it('takes a snapshot of the counts and restarts the retention clock', async () => {
     const a = await item('a');

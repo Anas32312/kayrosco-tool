@@ -28,6 +28,8 @@ jobs:
       S3_SECRET_KEY: ci_s3_secret_ci_s3_secret
       # Zero spend. CI makes no call to any provider: every test uses fakes.
       PAID_SERVICES_ENABLED: "false"
+      # The panel build sends no usage data anywhere.
+      NEXT_TELEMETRY_DISABLED: "1"
       # Database tests must run in CI, never skip.
       REQUIRE_DB: "1"
     steps:

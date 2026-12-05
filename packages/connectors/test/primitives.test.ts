@@ -225,3 +225,36 @@ describe('scoreConnector', () => {
     expect(manyUseful.cost).toBeGreaterThan(fewUseful.cost);
   });
 });
+
+describe('operator rate ceiling (set in the panel)', () => {
+  it('lowers the rate, never raises it past the code ceiling, and can be removed', async () => {
+    const { RateLimiters } = await import('../src/router/rate-limiter.js');
+    const limiters = new RateLimiters({ maxPerMinute: 60, minPerMinute: 1, recoveryFactor: 1.05 });
+    expect(limiters.for('youtube.api').perMinute).toBe(60);
+
+    limiters.setCeiling('youtube.api', 30);
+    expect(limiters.for('youtube.api').perMinute).toBe(30);
+    // Successes cannot grow the rate past the operator's ceiling.
+    for (let i = 0; i < 50; i++) limiters.for('youtube.api').onSuccess();
+    expect(limiters.for('youtube.api').perMinute).toBe(30);
+
+    // A ceiling above the code's own maximum changes nothing.
+    limiters.setCeiling('youtube.api', 500);
+    expect(limiters.for('youtube.api').perMinute).toBe(30);
+    for (let i = 0; i < 50; i++) limiters.for('youtube.api').onSuccess();
+    expect(limiters.for('youtube.api').perMinute).toBe(60);
+
+    // A penalised rate is kept when the ceiling changes, and other keys are untouched.
+    limiters.for('youtube.api').penalize();
+    limiters.setCeiling('youtube.api', 45);
+    expect(limiters.for('youtube.api').perMinute).toBe(30);
+    expect(limiters.for('web.http').perMinute).toBe(60);
+
+    limiters.setCeiling('youtube.api', undefined);
+    for (let i = 0; i < 50; i++) limiters.for('youtube.api').onSuccess();
+    expect(limiters.for('youtube.api').perMinute).toBe(60);
+    // A ceiling below the minimum pulls the minimum down with it.
+    limiters.setCeiling('web.http', 0.5);
+    expect(limiters.for('web.http').perMinute).toBe(0.5);
+  });
+});

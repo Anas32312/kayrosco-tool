@@ -5,11 +5,11 @@
  * - `anthropic`: the Claude API (./enrichment-anthropic.ts). Paid, so it is used only
  *   when ENRICHMENT_PROVIDER=anthropic AND PAID_SERVICES_ENABLED=true.
  */
-import { SUMMARY_LANGUAGES, type Source, type SpendPolicy } from '@hub/core';
+import { CATEGORIES, SUMMARY_LANGUAGES, type Category, type Source, type SpendPolicy } from '@hub/core';
 import { detectLanguage, excerpt, fold, tokens } from './text.js';
 
-export const CATEGORIES = ['beach', 'nature', 'culture', 'food', 'nightlife', 'accommodation', 'activity', 'event', 'city', 'transport', 'other'] as const;
-export type Category = (typeof CATEGORIES)[number];
+/** One list for the worker, the API and the panel: the architecture's categories plus "other". */
+export { CATEGORIES, type Category };
 export type SummaryLanguage = (typeof SUMMARY_LANGUAGES)[number];
 
 export interface EnrichmentInput {
@@ -60,16 +60,13 @@ export class EnrichmentError extends Error {
 export const SUMMARY_MAX_CHARS = 280;
 
 const KEYWORDS: Record<Exclude<Category, 'other'>, readonly string[]> = {
-  beach: ['beach', 'plazh', 'plazhi', 'spiaggia', 'strand', 'sea', 'det', 'deti', 'mare', 'meer', 'swim', 'snorkel', 'bay', 'gji', 'riviera', 'island', 'ishull', 'sand'],
-  nature: ['mountain', 'mal', 'mali', 'hike', 'hiking', 'trail', 'lake', 'liqen', 'liqeni', 'river', 'lum', 'waterfall', 'ujevara', 'canyon', 'kanion', 'park', 'alps', 'alpet', 'forest', 'pyll', 'nature', 'natyra', 'wandern', 'montagna'],
-  culture: ['castle', 'kala', 'kalaja', 'museum', 'muze', 'muzeu', 'unesco', 'history', 'histori', 'ancient', 'church', 'kisha', 'mosque', 'xhami', 'ruins', 'heritage', 'ottoman', 'archaeological', 'arkeologjik', 'amphitheatre', 'bazaar', 'pazar'],
-  food: ['food', 'ushqim', 'restaurant', 'restorant', 'cuisine', 'kuzhina', 'byrek', 'seafood', 'wine', 'vere', 'raki', 'taste', 'eat', 'dinner', 'breakfast', 'cafe', 'kafe', 'cibo', 'essen', 'ristorante'],
+  beach: ['beach', 'plazh', 'plazhi', 'spiaggia', 'strand', 'sea', 'det', 'deti', 'mare', 'meer', 'swim', 'snorkel', 'bay', 'gji', 'riviera', 'island', 'ishull', 'sand', 'coast', 'bregdet'],
+  hiking: ['hike', 'hiking', 'trail', 'trek', 'trekking', 'mountain', 'mountains', 'mal', 'mali', 'malet', 'peak', 'pass', 'lake', 'liqen', 'liqeni', 'waterfall', 'ujevara', 'canyon', 'kanion', 'alps', 'alpet', 'forest', 'pyll', 'nature', 'natyra', 'wandern', 'montagna', 'escursione', 'shteg'],
+  food: ['food', 'ushqim', 'restaurant', 'restaurants', 'restorant', 'cuisine', 'kuzhina', 'byrek', 'seafood', 'fish', 'wine', 'vere', 'raki', 'taste', 'eat', 'dinner', 'breakfast', 'cafe', 'kafe', 'cibo', 'essen', 'ristorante'],
   nightlife: ['nightlife', 'club', 'bar', 'party', 'dj', 'cocktail', 'beachclub', 'night', 'nate', 'pub'],
-  accommodation: ['hotel', 'hostel', 'resort', 'apartment', 'apartament', 'villa', 'airbnb', 'guesthouse', 'bujtina', 'camping', 'kamping', 'room', 'dhoma', 'stay'],
-  activity: ['kayak', 'boat', 'varke', 'tour', 'ture', 'diving', 'rafting', 'paragliding', 'cycling', 'bike', 'excursion', 'ekskursion', 'cruise', 'safari', 'zipline', 'sup'],
+  history: ['castle', 'kala', 'kalaja', 'museum', 'muze', 'muzeu', 'unesco', 'history', 'histori', 'ancient', 'church', 'kisha', 'mosque', 'xhami', 'ruins', 'heritage', 'ottoman', 'archaeological', 'arkeologjik', 'amphitheatre', 'bazaar', 'pazar', 'old town', 'storia', 'geschichte'],
+  hotel: ['hotel', 'hotels', 'hostel', 'resort', 'apartment', 'apartament', 'villa', 'airbnb', 'guesthouse', 'bujtina', 'camping', 'kamping', 'room', 'dhoma', 'stay', 'albergo'],
   event: ['festival', 'festivali', 'concert', 'koncert', 'event', 'eveniment', 'carnival', 'karnaval', 'fair', 'panair', 'marathon', 'maratona'],
-  city: ['city', 'qytet', 'qyteti', 'square', 'sheshi', 'downtown', 'boulevard', 'bulevard', 'promenade', 'shetitore', 'old town', 'neighbourhood', 'lagje', 'stadt', 'citta'],
-  transport: ['bus', 'autobus', 'ferry', 'traget', 'airport', 'aeroport', 'taxi', 'road', 'rruga', 'border', 'kufi', 'car rental', 'drive', 'train', 'tren', 'furgon'],
 };
 const POSITIVE = ['beautiful', 'amazing', 'best', 'stunning', 'love', 'loved', 'great', 'perfect', 'paradise', 'wonderful', 'incredible', 'recommend', 'bukur', 'mrekullueshme', 'fantastik', 'bellissimo', 'bellissima', 'stupendo', 'wunderschon', 'toll', 'gem', 'breathtaking', 'crystal', 'delicious', 'friendly'];
 const NEGATIVE = ['dirty', 'crowded', 'expensive', 'bad', 'worst', 'avoid', 'scam', 'terrible', 'disappointing', 'disappointed', 'trash', 'rude', 'overpriced', 'keq', 'pis', 'shtrenjte', 'sporco', 'caro', 'schmutzig', 'teuer', 'dangerous', 'noisy', 'garbage'];
@@ -113,7 +110,13 @@ export class FakeEnrichmentProvider implements EnrichmentProvider {
     const length = Math.min(1, words.length / 60);
     const quality = Math.round(Math.min(1, 0.15 + 0.35 * length + (input.placeName ? 0.2 : 0) + (top.hits > 0 ? 0.15 : 0) + (aboutAlbania ? 0.15 : 0)) * (relevant ? 1 : 0.4) * 100) / 100;
 
-    const summary = excerpt([input.title, input.text].filter(Boolean).join('. ').replace(/#[\p{L}\p{N}_]+/gu, '').replace(/\s+/g, ' '), SUMMARY_MAX_CHARS);
+    // The text often starts with the title already (video title + description): say it once.
+    const title = input.title?.trim() ?? '';
+    // (A web page repeats it twice: the page title, then the article's own heading.)
+    let body = input.text.trimStart();
+    while (title && body.startsWith(title)) body = body.slice(title.length).trimStart();
+    const lead = title && !/[.!?…]$/.test(title) ? `${title}.` : title;
+    const summary = excerpt([lead, body].filter(Boolean).join(' ').replace(/#[\p{L}\p{N}_]+/gu, '').replace(/\s+/g, ' '), SUMMARY_MAX_CHARS);
     const summaries = Object.fromEntries(SUMMARY_LANGUAGES.map((l) => [l, summary])) as Record<SummaryLanguage, string>;
 
     return { category: top.category, sentiment, summaries, quality, language: input.language ?? detectLanguage(all) ?? 'und', topics, relevant };
