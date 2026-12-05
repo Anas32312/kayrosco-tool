@@ -22,6 +22,10 @@ jobs:
       DATABASE_URL: postgres://hub_app:ci_app_password@127.0.0.1:5432/hub
       JWT_SECRET: ci-only-secret-ci-only-secret-ci-only-secret
       REDIS_URL: redis://127.0.0.1:6379
+      # Local object store (docker compose service "s3"), throwaway credentials.
+      S3_ENDPOINT: http://127.0.0.1:9000
+      S3_ACCESS_KEY: ci_s3_key
+      S3_SECRET_KEY: ci_s3_secret_ci_s3_secret
       # Zero spend. CI makes no call to any provider: every test uses fakes.
       PAID_SERVICES_ENABLED: "false"
       # Database tests must run in CI, never skip.
@@ -34,8 +38,8 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Build and start Postgres (PostGIS + pgvector) and Redis
-        run: docker compose up -d --build --wait postgres redis
+      - name: Build and start Postgres (PostGIS + pgvector), Redis and the object store
+        run: docker compose up -d --build --wait postgres redis s3
       - run: pnpm build
       - run: pnpm lint
       - run: pnpm typecheck

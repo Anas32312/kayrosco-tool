@@ -26,11 +26,14 @@ import { and, eq, sql, collectionRuns, connectors as connectorRows, cursors, pla
 import type { Metrics } from './metrics.js';
 import type { CollectPayload, JobQueue } from './queue.js';
 import { saveState, type SharedRouterState, type StateStorage } from './router-state.js';
+import { rawKey, type RawStore } from './pipeline/raw-store.js';
 import { capabilityFor } from './scheduler.js';
 
 export interface CollectDeps {
   db: Db;
   queue: JobQueue;
+  /** Where provider payloads are stored before anything parses them. */
+  raw: RawStore;
   connectors: Connector[];
   shared: SharedRouterState;
   storage?: StateStorage;
@@ -201,8 +204,13 @@ export async function processCollectJob(deps: CollectDeps, payload: CollectPaylo
         ...(row.lastSeenAt && { lastSeenAt: row.lastSeenAt.toISOString() }),
       };
     },
-    onItem: (item, connector) =>
-      deps.queue.enqueueIngest({
+    onItem: async (item, connector) => {
+      // Terms allow keeping only the id (Google Places): nothing is stored or processed.
+      if (connector.retention.store === 'id_only') return;
+      // Store raw first, parse second. The queue carries the pointer, not the payload.
+      const key = rawKey({ tenantId, source: connector.source, externalId: item.externalId });
+      await deps.raw.put(key, item.payload);
+      await deps.queue.enqueueIngest({
         tenantId,
         targetId,
         connectorId: connector.id,
@@ -210,9 +218,10 @@ export async function processCollectJob(deps: CollectDeps, payload: CollectPaylo
         externalId: item.externalId,
         ...(item.publishedAt && { publishedAt: item.publishedAt }),
         retention: connector.retention.store,
-        payload: item.payload,
+        rawKey: key,
         collectedAt: iso(deps.now()),
-      }),
+      });
+    },
   });
 
   // ---- 4. Record what happened.

@@ -12,7 +12,7 @@ Architecture" (4 Dec 2026). Decisions taken while building are in [docs/adr](doc
 | M1 | Repo, DB schema, auth, roles, audit log | Done |
 | M2 | Connector interface, router, YouTube + Google Places connectors | Done (fixtures synthetic until API keys exist) |
 | M3 | Scheduler, cursors, TikTok via Apify, web connectors | Done (no live provider call yet; browser renderer not run) |
-| M4 | Pipeline: normalise, dedupe, place linking, AI enrichment | Not started |
+| M4 | Pipeline: normalise, dedupe, place linking, AI enrichment | Done (free deterministic enrichment by default; Claude provider built, never called) |
 | M5 | Panel: targets, sources, review queue, dashboard | Not started |
 | M6 | Content API, webhooks, alerts, takedowns, deploy scripts | Not started |
 

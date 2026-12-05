@@ -103,6 +103,8 @@ export const places = pgTable(
     city: text('city'),
     region: text('region'),
     geom: geometry('geom', { type: 'point', mode: 'xy', srid: 4326 }),
+    /** Other spellings and hashtags people use for the place ("ksamili", "ksamilbeach"). Used for place linking. */
+    aliases: jsonb('aliases').$type<string[]>().notNull().default([]),
     googlePlaceId: text('google_place_id'),
     osmId: text('osm_id'),
     active: boolean('active').notNull().default(true),
@@ -260,6 +262,17 @@ export const contentItems = pgTable(
     publishedAt: ts('published_at'),
     authorId: uuid('author_id').references(() => authors.id, { onDelete: 'set null' }),
     placeId: uuid('place_id').references(() => places.id, { onDelete: 'set null' }),
+    /** 0..1, how sure place linking is; null when no place was found. */
+    placeConfidence: real('place_confidence'),
+    /** How the place was found: hashtag, title, text, target. */
+    placeMethod: text('place_method'),
+    hashtags: jsonb('hashtags').$type<string[]>().notNull().default([]),
+    /** Link to the platform's own thumbnail. Never a copy of ours. */
+    thumbnailUrl: text('thumbnail_url'),
+    /** Source-specific facts needed for display rules (duration, embeddable, madeForKids ...). */
+    metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
+    /** 64-bit similarity hash of the text (hex), for near-duplicate detection. */
+    simhash: text('simhash'),
     quality: real('quality'),
     status: contentStatus('status').notNull().default('processing'),
     /** Object-storage key of the raw payload: the replay point. */
@@ -330,6 +343,11 @@ export const enrichments = pgTable(
     sentiment: real('sentiment'),
     /** { sq, en, it, de } summaries. */
     summaries: jsonb('summaries').$type<Record<string, string>>(),
+    quality: real('quality'),
+    language: text('language'),
+    topics: jsonb('topics').$type<string[]>(),
+    /** Which model produced the embedding; vectors from different models are not comparable. */
+    embeddingModel: text('embedding_model'),
     embedding: vector('embedding', { dimensions: EMBEDDING_DIMENSIONS }),
     createdAt: createdAt(),
   },

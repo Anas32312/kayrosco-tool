@@ -12,7 +12,7 @@ const ingest = (externalId: string, over: Partial<IngestPayload> = {}): IngestPa
   source: 'youtube',
   externalId,
   retention: 'metadata_and_link',
-  payload: { id: externalId },
+  rawKey: `raw/t1/youtube/${externalId}.json`,
   collectedAt: '2026-07-15T12:00:00.000Z',
   ...over,
 });

@@ -5,10 +5,15 @@ import { Redis } from 'ioredis';
 import { pino } from 'pino';
 import { createPlaywrightRenderer } from './browser.js';
 import { processCollectJob } from './collect.js';
+import { createEmbedder } from './pipeline/embeddings.js';
+import { processEnrichJob } from './pipeline/enrich.js';
+import { createEnrichmentProvider } from './pipeline/enrichment.js';
+import { processIngestJob } from './pipeline/ingest.js';
+import { S3RawStore } from './pipeline/raw-store.js';
 import { loadConfig } from './config.js';
 import { runEngagementTick } from './engagement.js';
 import { Metrics } from './metrics.js';
-import { BullJobQueue, QUEUES, type CollectPayload } from './queue.js';
+import { BullJobQueue, QUEUES, type CollectPayload, type EnrichPayload, type IngestPayload } from './queue.js';
 import { buildRegistry } from './registry.js';
 import { RedisStateStorage, createSharedState, loadState, saveState } from './router-state.js';
 import { runSchedulerTick } from './scheduler.js';
@@ -42,7 +47,14 @@ async function main(): Promise<void> {
   const collectQueue = new Queue(QUEUES.collect, connection);
   const ingestQueue = new Queue(QUEUES.ingest, connection);
   const engagementQueue = new Queue(QUEUES.engagement, connection);
-  const queue = new BullJobQueue(collectQueue, ingestQueue);
+  const enrichQueue = new Queue(QUEUES.enrich, connection);
+  const queue = new BullJobQueue(collectQueue, ingestQueue, enrichQueue);
+
+  const raw = new S3RawStore({ endpoint: config.S3_ENDPOINT, region: config.S3_REGION, bucket: config.S3_BUCKET, accessKeyId: config.S3_ACCESS_KEY, secretAccessKey: config.S3_SECRET_KEY });
+  await raw.ensureBucket();
+  const provider = await createEnrichmentProvider(config, spend);
+  const embedder = createEmbedder(config);
+  log.info({ enrichment: provider.model, billing: provider.billing, embeddings: embedder?.model ?? 'off' }, 'pipeline ready');
 
   // The scheduler looks for due targets every minute; engagement is checked every 15.
   await schedulerQueue.upsertJobScheduler('tick', { every: 60_000 }, { name: 'tick', opts: { removeOnComplete: 100, removeOnFail: 500 } });
@@ -63,7 +75,7 @@ async function main(): Promise<void> {
       QUEUES.collect,
       async (job) => {
         const outcome = await processCollectJob(
-          { db, queue, connectors: registry.connectors, shared, storage, metrics, spend, now: Date.now, maxItems: config.COLLECT_MAX_ITEMS, enableNewConnectors: config.CONNECTORS_ENABLE_NEW },
+          { db, queue, raw, connectors: registry.connectors, shared, storage, metrics, spend, now: Date.now, maxItems: config.COLLECT_MAX_ITEMS, enableNewConnectors: config.CONNECTORS_ENABLE_NEW },
           job.data,
         );
         log.info({ ...job.data, outcome }, 'collect job');
@@ -73,6 +85,26 @@ async function main(): Promise<void> {
         return outcome;
       },
       { ...connection, concurrency: config.COLLECT_CONCURRENCY },
+    ),
+    new Worker<IngestPayload>(
+      QUEUES.ingest,
+      async (job) => {
+        const outcome = await processIngestJob({ db, raw, queue, now: Date.now }, job.data);
+        metrics.pipeline('ingest', outcome.status === 'skipped' ? `skipped_${outcome.reason}` : outcome.status);
+        log.debug({ source: job.data.source, externalId: job.data.externalId, outcome }, 'ingest job');
+        return outcome;
+      },
+      { ...connection, concurrency: config.INGEST_CONCURRENCY },
+    ),
+    new Worker<EnrichPayload>(
+      QUEUES.enrich,
+      async (job) => {
+        const outcome = await processEnrichJob({ db, raw, provider, embedder, now: Date.now }, job.data);
+        metrics.pipeline('enrich', outcome.status === 'skipped' ? `skipped_${outcome.reason}` : outcome.status);
+        log.debug({ ...job.data, outcome }, 'enrich job');
+        return outcome;
+      },
+      { ...connection, concurrency: config.ENRICH_CONCURRENCY },
     ),
     new Worker(
       QUEUES.engagement,
@@ -94,7 +126,8 @@ async function main(): Promise<void> {
     stopping = true;
     log.info({ signal }, 'shutting down');
     await Promise.all(workers.map((w) => w.close()));
-    await Promise.all([schedulerQueue.close(), collectQueue.close(), ingestQueue.close(), engagementQueue.close()]);
+    await Promise.all([schedulerQueue.close(), collectQueue.close(), ingestQueue.close(), enrichQueue.close(), engagementQueue.close()]);
+    raw.close();
     await renderer?.close();
     metricsServer?.close();
     await closeDb();

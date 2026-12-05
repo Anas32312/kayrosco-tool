@@ -5,6 +5,7 @@ import { TestFixtures, dbTestsEnabled, type TestTenant } from '@hub/db/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { processCollectJob, type CollectDeps } from '../src/collect.js';
 import { Metrics } from '../src/metrics.js';
+import { InMemoryRawStore, rawKey } from '../src/pipeline/raw-store.js';
 import { InMemoryJobQueue } from '../src/queue.js';
 import { InMemoryStateStorage, createSharedState, loadState } from '../src/router-state.js';
 
@@ -35,9 +36,11 @@ describe.skipIf(!dbTestsEnabled())('collection job', () => {
   function setup(registry: Connector[], over: Partial<CollectDeps> = {}) {
     const clock = fakeClock();
     const queue = new InMemoryJobQueue();
+    const raw = new InMemoryRawStore();
     const deps: CollectDeps = {
       db: app.db,
       queue,
+      raw,
       connectors: registry,
       shared: createSharedState(clock.now, clock.sleep),
       now: clock.now,
@@ -48,7 +51,7 @@ describe.skipIf(!dbTestsEnabled())('collection job', () => {
       spend: PAID_ON,
       ...over,
     };
-    return { clock, queue, deps };
+    return { clock, queue, raw, deps };
   }
   const run = (deps: CollectDeps, targetId: string, reason: 'schedule' | 'run_now' = 'schedule', tenantId = tenant.id) => processCollectJob(deps, { tenantId, targetId, reason });
   const runs = () => fx.admin.db.select().from(collectionRuns).where(eq(collectionRuns.tenantId, tenant.id));
@@ -59,7 +62,7 @@ describe.skipIf(!dbTestsEnabled())('collection job', () => {
   it('runs a connector, queues every item for the pipeline and records the run', async () => {
     const t = await target();
     const fake = new FakeConnector({ id: 'fake.tiktok', script: [{ items: twoItems, cost: { cents: 3.4, quota: [] } }] });
-    const { deps, queue, clock } = setup([fake]);
+    const { deps, queue, raw, clock } = setup([fake]);
 
     const outcome = await run(deps, t.id);
     expect(outcome).toMatchObject({ status: 'succeeded', connectorId: 'fake.tiktok', items: 2, costCents: 3.4, attempts: 1, tenantBudget: 'ok' });
@@ -69,7 +72,10 @@ describe.skipIf(!dbTestsEnabled())('collection job', () => {
     expect(fake.calls[0]!.cursor).toBeUndefined();
 
     expect([...queue.ingest.values()].map((i) => i.externalId).sort()).toEqual(['v1', 'v2']);
-    expect([...queue.ingest.values()][0]).toMatchObject({ tenantId: tenant.id, targetId: t.id, connectorId: 'fake.tiktok', source: 'tiktok', retention: 'metadata_and_link', payload: { id: 'v2' }, publishedAt: '2026-07-15T10:00:00.000Z' });
+    expect([...queue.ingest.values()][0]).toMatchObject({ tenantId: tenant.id, targetId: t.id, connectorId: 'fake.tiktok', source: 'tiktok', retention: 'metadata_and_link', rawKey: rawKey({ tenantId: tenant.id, source: 'tiktok', externalId: 'v2' }), publishedAt: '2026-07-15T10:00:00.000Z' });
+    // The payload itself is in object storage, not in the queue.
+    expect(await raw.get(rawKey({ tenantId: tenant.id, source: 'tiktok', externalId: 'v2' }))).toEqual({ id: 'v2' });
+    expect(raw.objects.size).toBe(2);
 
     const recorded = await runs();
     expect(recorded).toHaveLength(1);

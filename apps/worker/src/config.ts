@@ -38,6 +38,31 @@ const schema = z.object({
   APIFY_TOKEN: optional,
   APIFY_TIKTOK_ACTOR: optional,
   APIFY_TIKTOK_USD_PER_1000: z.coerce.number().positive().optional(),
+  /** Object storage for raw payloads (any S3-compatible service; local in docker-compose). */
+  S3_ENDPOINT: z.string().min(1).default('http://127.0.0.1:9000'),
+  S3_REGION: z.string().min(1).default('us-east-1'),
+  S3_BUCKET: z.string().min(1).default('hub-raw'),
+  S3_ACCESS_KEY: z.string().min(1),
+  S3_SECRET_KEY: z.string().min(1),
+  INGEST_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(4),
+  /** Local embedding models use every core for one text; keep this low. */
+  ENRICH_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(1),
+
+  /**
+   * The one switch for the AI step. "fake": deterministic local rules, free (default).
+   * "anthropic": the Claude API, which also needs PAID_SERVICES_ENABLED=true.
+   */
+  ENRICHMENT_PROVIDER: z.enum(['fake', 'anthropic']).default('fake'),
+  ANTHROPIC_API_KEY: optional,
+  ANTHROPIC_MODEL: z.string().min(1).default('claude-opus-5-5'),
+  ANTHROPIC_EFFORT: z.enum(['low', 'medium', 'high']).default('low'),
+
+  /** "local": open-source multilingual-e5-large on this machine. "hash": no model. "off". */
+  EMBEDDINGS_PROVIDER: z.enum(['local', 'hash', 'off']).default('local'),
+  EMBEDDINGS_MODEL: optional,
+  EMBEDDINGS_DTYPE: z.enum(['q8', 'fp32', 'fp16']).default('q8'),
+  EMBEDDINGS_CACHE_DIR: optional,
+
   /** "BotName/1.0 (+https://your-site/bot; contact@your-site)". Web connectors stay off without it. */
   CRAWLER_USER_AGENT: optional,
   /** Start Chromium for web.playwright. Needs `npx playwright install chromium`. */
@@ -48,7 +73,8 @@ export type WorkerConfig = z.output<typeof schema>;
 
 /** All credentials come from the environment. Errors name the variable, never its value. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
-  const parsed = schema.safeParse(env);
+  // "NAME=" in an env file means "not set": the default applies.
+  const parsed = schema.safeParse(Object.fromEntries(Object.entries(env).filter(([, value]) => value !== '')));
   if (!parsed.success) {
     throw new Error(`Invalid configuration: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
   }

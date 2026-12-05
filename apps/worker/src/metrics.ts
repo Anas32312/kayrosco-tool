@@ -11,6 +11,7 @@ export class Metrics {
   private readonly jobs = new Counter({ name: 'hub_collect_jobs_total', help: 'Collection jobs by outcome', labelNames: ['status'], registers: [this.registry] });
   private readonly scheduled = new Counter({ name: 'hub_scheduler_enqueued_total', help: 'Jobs queued by the scheduler', registers: [this.registry] });
   private readonly engagement = new Counter({ name: 'hub_engagement_refreshed_total', help: 'Items whose engagement was re-read', labelNames: ['outcome'], registers: [this.registry] });
+  private readonly pipelineJobs = new Counter({ name: 'hub_pipeline_jobs_total', help: 'Pipeline jobs by step and outcome', labelNames: ['step', 'outcome'], registers: [this.registry] });
   private readonly budget = new Gauge({ name: 'hub_tenant_budget_level', help: 'Tenant budget: 0 ok, 1 warn (80%), 2 exhausted', labelNames: ['tenant'], registers: [this.registry] });
 
   constructor(options: { defaults?: boolean } = {}) {
@@ -35,6 +36,10 @@ export class Metrics {
   engagementRefreshed(refreshed: number, missing: number): void {
     if (refreshed) this.engagement.inc({ outcome: 'refreshed' }, refreshed);
     if (missing) this.engagement.inc({ outcome: 'missing' }, missing);
+  }
+
+  pipeline(step: 'ingest' | 'enrich', outcome: string): void {
+    this.pipelineJobs.inc({ step, outcome });
   }
 
   budgetLevel(tenant: string, level: 'ok' | 'warn' | 'exhausted'): void {

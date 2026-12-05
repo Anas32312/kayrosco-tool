@@ -9,11 +9,12 @@ import { TestFixtures, dbTestsEnabled, type TestTenant } from '@hub/db/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { processCollectJob } from '../src/collect.js';
 import { loadConfig } from '../src/config.js';
+import { InMemoryRawStore } from '../src/pipeline/raw-store.js';
 import { InMemoryJobQueue } from '../src/queue.js';
 import { buildRegistry } from '../src/registry.js';
 import { createSharedState } from '../src/router-state.js';
 
-const base = { DATABASE_URL: 'postgres://x', REDIS_URL: 'redis://x' };
+const base = { DATABASE_URL: 'postgres://x', REDIS_URL: 'redis://x', S3_ACCESS_KEY: 'k', S3_SECRET_KEY: 's' };
 const everyCredential = { ...base, YOUTUBE_API_KEY: 'yt', GOOGLE_PLACES_API_KEY: 'gp', APIFY_TOKEN: 'ap', CRAWLER_USER_AGENT: 'TestBot/1.0 (+https://example.al/bot; bot@example.al)' };
 const ids = (env: Record<string, string>, paidServicesEnabled: boolean) => {
   const config = loadConfig(env);
@@ -89,6 +90,7 @@ describe.skipIf(!dbTestsEnabled())('collection job with paid services off', () =
     const deps = (connectors: FakeConnector[], withPolicy: boolean) => ({
       db: app.db,
       queue: new InMemoryJobQueue(),
+      raw: new InMemoryRawStore(),
       connectors,
       shared: createSharedState(clock.now, clock.sleep),
       now: clock.now,

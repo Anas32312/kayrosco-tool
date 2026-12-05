@@ -73,6 +73,53 @@ shared counters in Redis first.
 | `CONNECTORS_ENABLE_NEW` | `true` switches new connectors on for every tenant. Leave `false` in production |
 | `COLLECT_MAX_ITEMS`, `COLLECT_CONCURRENCY` | Items asked for per run (50); jobs in parallel (4) |
 | `WORKER_METRICS_PORT` | Prometheus metrics at `/metrics` (9464; 0 turns it off) |
+| `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | Object store for raw payloads. Key and secret are required. The bucket is created at start |
+| `INGEST_CONCURRENCY`, `ENRICH_CONCURRENCY` | Pipeline jobs in parallel |
+| `ENRICHMENT_PROVIDER` | `fake` (default, free) or `anthropic` (paid: also needs `PAID_SERVICES_ENABLED=true` and `ANTHROPIC_API_KEY`) |
+| `ANTHROPIC_MODEL`, `ANTHROPIC_EFFORT` | Optional. Defaults: `claude-opus-5-5`, `low` |
+| `EMBEDDINGS_PROVIDER` | `local` (default: multilingual-e5-large on this machine), `hash` (no model) or `off` |
+| `EMBEDDINGS_MODEL`, `EMBEDDINGS_DTYPE`, `EMBEDDINGS_CACHE_DIR` | Optional. Defaults: `Xenova/multilingual-e5-large`, `q8`, the library's cache |
+
+## Pipeline
+
+A collected item goes through two jobs. Both can run twice without changing anything
+the second time. Decisions and measurements: `docs/adr/0008-pipeline.md`.
+
+1. **Collect** stores the raw payload in the object store
+   (`raw/{tenant}/{source}/{sha256 of the id}.json`) and queues an ingest job holding only
+   that key. Connectors with `id_only` retention (Google Places) store and queue nothing.
+2. **Ingest** (`hub-ingest`):
+   - Normalise: one shape for YouTube, TikTok and web pages. For web pages only the title,
+     a 300-character excerpt and the link are kept.
+   - Dedupe: the same source and id is a duplicate. Text whose 64-bit SimHash is within
+     8 bits of an item from the last 30 days is the same content from another post: it is
+     attached to that item as a second source, not stored again.
+   - Authors: created or updated. A blocked author's items are dropped. An item that was
+     taken down is never brought back.
+   - Place linking: hashtags, title and text are matched against place names, slugs and
+     aliases; the watch target's place is a weak prior. Below 0.5 confidence the item has
+     no place, and a reviewer sets it.
+   - Stored with status `processing`, then an enrich job is queued.
+3. **Enrich** (`hub-enrich`): category, sentiment, summaries (sq, en, it, de), quality
+   score, language, topics and an embedding. The item then moves to `in_review`. For
+   web pages the raw copy is deleted at this point.
+
+**Enrichment provider.** `ENRICHMENT_PROVIDER=fake` (default) uses keyword rules: free,
+the same answer every time, and it does **not translate**. `ENRICHMENT_PROVIDER=anthropic`
+uses the Claude API; it is refused while `PAID_SERVICES_ENABLED` is false and has never
+been run against the live API.
+
+**Embeddings** are computed on this machine with multilingual-e5-large (open source,
+1024 dimensions). The first use downloads about 0.5 GB of model files; after that it
+needs no network. `EMBEDDINGS_PROVIDER=hash` avoids the download but only matches words.
+
+**Dead letters.** A job that fails all its attempts stays in the queue's failed set.
+
+```sh
+node dist/cli/dead-letters.js list   ingest
+node dist/cli/dead-letters.js replay ingest          # all of them
+node dist/cli/dead-letters.js replay enrich <jobId>  # one
+```
 
 ## Run
 
@@ -89,7 +136,7 @@ schedules. Collection jobs then end as failed (no connector to run) and are logg
 `hub_connector_runs_total{connector,status}`, `hub_connector_items_total{connector}`,
 `hub_connector_errors_total{connector,kind}`, `hub_connector_cost_cents_total{connector}`,
 `hub_collect_jobs_total{status}`, `hub_scheduler_enqueued_total`,
-`hub_engagement_refreshed_total{outcome}`, `hub_tenant_budget_level{tenant}` (0 ok, 1 at
+`hub_engagement_refreshed_total{outcome}`, `hub_pipeline_jobs_total{step,outcome}`, `hub_tenant_budget_level{tenant}` (0 ok, 1 at
 80%, 2 at 100%).
 
 ## Tests
@@ -97,3 +144,8 @@ schedules. Collection jobs then end as failed (no connector to run) and are logg
 `pnpm --filter @hub/worker test`. Scheduler, collection and engagement tests use the
 real Postgres with fake connectors. Queue tests use the real Redis and are skipped when
 `REDIS_URL` is not set.
+
+Pipeline tests run the whole path (collect, ingest, enrich) against the real Postgres
+with fake connectors, the fake enrichment provider and the hash embedder. The object
+store test needs `S3_ENDPOINT` (docker compose service `s3`) and is skipped without it.
+No test calls a provider, and none downloads the embedding model.
