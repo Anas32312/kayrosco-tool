@@ -1,0 +1,12 @@
+{
+  "kind": "youtube#searchListResponse",
+  "etag": "etag-s2",
+  "regionCode": "AL",
+  "pageInfo": { "totalResults": 3, "resultsPerPage": 2 },
+  "items": [
+    { "kind": "youtube#searchResult", "etag": "e4", "id": { "kind": "youtube#video", "videoId": "vidKsamil001" },
+      "snippet": { "publishedAt": "2026-07-01T09:00:00Z", "channelId": "UCaaaaaaaaaaaaaaaaaaaaaa", "title": "Ksamil islands", "description": "…", "thumbnails": {}, "channelTitle": "Balkan Drone", "liveBroadcastContent": "none" } },
+    { "kind": "youtube#searchResult", "etag": "e5", "id": { "kind": "youtube#video", "videoId": "vidPrivate000" },
+      "snippet": { "publishedAt": "2026-06-30T09:00:00Z", "channelId": "UCdddddddddddddddddddddd", "title": "Went private after indexing", "description": "", "thumbnails": {}, "channelTitle": "Y", "liveBroadcastContent": "none" } }
+  ]
+}

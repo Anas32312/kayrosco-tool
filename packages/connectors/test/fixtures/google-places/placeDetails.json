@@ -1,0 +1,45 @@
+{
+  "id": "ChIJplace_ksamil_beach_1",
+  "types": ["tourist_attraction", "point_of_interest", "establishment"],
+  "primaryType": "tourist_attraction",
+  "internationalPhoneNumber": "+355 69 000 0000",
+  "formattedAddress": "Rruga Riviera, Ksamil 9706, Albania",
+  "location": { "latitude": 39.7689, "longitude": 20.0003 },
+  "rating": 4.6,
+  "googleMapsUri": "https://maps.google.com/?cid=1234567890",
+  "websiteUri": "https://example.al/ksamil-beach",
+  "regularOpeningHours": {
+    "openNow": true,
+    "periods": [ { "open": { "day": 1, "hour": 8, "minute": 0 }, "close": { "day": 1, "hour": 20, "minute": 0 } } ],
+    "weekdayDescriptions": ["Monday: 8:00 AM – 8:00 PM", "Tuesday: 8:00 AM – 8:00 PM", "Wednesday: 8:00 AM – 8:00 PM", "Thursday: 8:00 AM – 8:00 PM", "Friday: 8:00 AM – 8:00 PM", "Saturday: 8:00 AM – 8:00 PM", "Sunday: 8:00 AM – 8:00 PM"]
+  },
+  "businessStatus": "OPERATIONAL",
+  "userRatingCount": 2310,
+  "displayName": { "text": "Ksamil Beach", "languageCode": "en" },
+  "reviews": [
+    {
+      "name": "places/ChIJplace_ksamil_beach_1/reviews/rev1",
+      "relativePublishTimeDescription": "2 months ago",
+      "rating": 5,
+      "text": { "text": "Clear water and small islands you can swim to.", "languageCode": "en" },
+      "originalText": { "text": "Ujë i pastër dhe ishuj të vegjël ku mund të notosh.", "languageCode": "sq" },
+      "authorAttribution": { "displayName": "Test Reviewer One", "uri": "https://www.google.com/maps/contrib/1/reviews", "photoUri": "https://lh3.googleusercontent.com/a/photo1" },
+      "publishTime": "2026-05-10T10:15:00Z",
+      "flagContentUri": "https://www.google.com/local/review/rap/report?postId=rev1",
+      "googleMapsUri": "https://www.google.com/maps/reviews/data=rev1"
+    },
+    {
+      "name": "places/ChIJplace_ksamil_beach_1/reviews/rev2",
+      "relativePublishTimeDescription": "a week ago",
+      "rating": 3,
+      "text": { "text": "Beautiful but crowded in August.", "languageCode": "en" },
+      "authorAttribution": { "displayName": "Test Reviewer Two" },
+      "publishTime": "2026-07-08T18:00:00Z"
+    },
+    {
+      "name": "places/ChIJplace_ksamil_beach_1/reviews/rev3",
+      "rating": 1,
+      "text": { "text": "No author on this one, so it must not be shown.", "languageCode": "en" }
+    }
+  ]
+}

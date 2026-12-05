@@ -1,0 +1,32 @@
+{
+  "name": "@hub/connectors",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing/index.d.ts",
+      "default": "./dist/testing/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hub/core": "workspace:*",
+    "fast-xml-parser": "^5.12.1",
+    "robots-parser": "^3.1.2"
+  },
+  "devDependencies": {
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "kind": "youtube#playlistItemListResponse",
+  "etag": "etag-p",
+  "pageInfo": { "totalResults": 2, "resultsPerPage": 50 },
+  "items": [
+    { "kind": "youtube#playlistItem", "etag": "ep1", "id": "pi1", "contentDetails": { "videoId": "vidKsamil003", "videoPublishedAt": "2026-07-03T09:00:00Z" } },
+    { "kind": "youtube#playlistItem", "etag": "ep2", "id": "pi2", "contentDetails": { "videoId": "vidKsamil001", "videoPublishedAt": "2026-07-01T09:00:00Z" } }
+  ]
+}

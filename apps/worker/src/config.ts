@@ -1,0 +1,56 @@
+import { z } from 'zod';
+
+const flag = z
+  .enum(['true', 'false', '1', '0', ''])
+  .default('false')
+  .transform((v) => v === 'true' || v === '1');
+const optional = z
+  .string()
+  .optional()
+  .transform((v) => (v ? v : undefined));
+
+const schema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  DATABASE_URL: z.string().min(1),
+  REDIS_URL: z.string().min(1),
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+  WORKER_METRICS_PORT: z.coerce.number().int().min(0).default(9464),
+  COLLECT_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(4),
+  /** Items asked for per collection run. */
+  COLLECT_MAX_ITEMS: z.coerce.number().int().min(1).max(1000).default(50),
+  /** New connectors start switched on. Leave false in production: the operator enables each from the panel. */
+  CONNECTORS_ENABLE_NEW: flag,
+
+  /**
+   * Zero-spend switch. While false, nothing that costs money is registered, selected or
+   * called, whatever else is configured.
+   */
+  PAID_SERVICES_ENABLED: flag,
+  /** Paid connectors need their own flag as well as PAID_SERVICES_ENABLED. Both default to off. */
+  APIFY_ENABLED: flag,
+  GOOGLE_PLACES_ENABLED: flag,
+  /** Our own daily ceilings for YouTube. Values above the free allocation are clamped to it. */
+  YOUTUBE_DAILY_SEARCH_CALLS: z.coerce.number().int().min(0).max(100).default(100),
+  YOUTUBE_DAILY_UNITS: z.coerce.number().int().min(0).max(10_000).default(10_000),
+
+  YOUTUBE_API_KEY: optional,
+  GOOGLE_PLACES_API_KEY: optional,
+  APIFY_TOKEN: optional,
+  APIFY_TIKTOK_ACTOR: optional,
+  APIFY_TIKTOK_USD_PER_1000: z.coerce.number().positive().optional(),
+  /** "BotName/1.0 (+https://your-site/bot; contact@your-site)". Web connectors stay off without it. */
+  CRAWLER_USER_AGENT: optional,
+  /** Start Chromium for web.playwright. Needs `npx playwright install chromium`. */
+  WEB_BROWSER_ENABLED: flag,
+});
+
+export type WorkerConfig = z.output<typeof schema>;
+
+/** All credentials come from the environment. Errors name the variable, never its value. */
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
+  const parsed = schema.safeParse(env);
+  if (!parsed.success) {
+    throw new Error(`Invalid configuration: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
+  }
+  return parsed.data;
+}

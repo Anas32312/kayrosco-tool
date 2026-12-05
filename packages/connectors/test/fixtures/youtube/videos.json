@@ -1,0 +1,278 @@
+{
+  "kind": "youtube#videoListResponse",
+  "etag": "etag-v",
+  "items": [
+    {
+      "kind": "youtube#video",
+      "etag": "e-vidKsamil003",
+      "id": "vidKsamil003",
+      "snippet": {
+        "publishedAt": "2026-07-03T09:00:00Z",
+        "channelId": "UCaaaaaaaaaaaaaaaaaaaaaa",
+        "title": "Ksamil beaches by drone",
+        "description": "Shot in Ksamil, Albania. #ksamil #albania",
+        "thumbnails": {
+          "default": {
+            "url": "https://i.ytimg.com/vi/vidKsamil003/default.jpg",
+            "width": 120,
+            "height": 90
+          },
+          "high": {
+            "url": "https://i.ytimg.com/vi/vidKsamil003/hqdefault.jpg",
+            "width": 480,
+            "height": 360
+          }
+        },
+        "channelTitle": "Balkan Drone",
+        "tags": [
+          "ksamil",
+          "albania",
+          "beach"
+        ],
+        "categoryId": "19",
+        "liveBroadcastContent": "none",
+        "defaultAudioLanguage": "en",
+        "localized": {
+          "title": "Ksamil beaches by drone",
+          "description": "Shot in Ksamil, Albania. #ksamil #albania"
+        }
+      },
+      "contentDetails": {
+        "duration": "PT4M13S",
+        "dimension": "2d",
+        "definition": "hd",
+        "caption": "false",
+        "licensedContent": false,
+        "projection": "rectangular"
+      },
+      "status": {
+        "uploadStatus": "processed",
+        "privacyStatus": "public",
+        "license": "youtube",
+        "embeddable": true,
+        "publicStatsViewable": true,
+        "madeForKids": false
+      },
+      "statistics": {
+        "viewCount": "15234",
+        "likeCount": "812",
+        "favoriteCount": "0",
+        "commentCount": "47"
+      },
+      "recordingDetails": {
+        "locationDescription": "Ksamil",
+        "location": {
+          "latitude": 39.7689,
+          "longitude": 20.0003,
+          "altitude": 0
+        },
+        "recordingDate": "2026-06-20T00:00:00Z"
+      }
+    },
+    {
+      "kind": "youtube#video",
+      "etag": "e-vidKsamil002",
+      "id": "vidKsamil002",
+      "snippet": {
+        "publishedAt": "2026-07-02T09:00:00Z",
+        "channelId": "UCbbbbbbbbbbbbbbbbbbbbbb",
+        "title": "Ksamil on a budget",
+        "description": "Shot in Ksamil, Albania. #ksamil #albania",
+        "thumbnails": {
+          "default": {
+            "url": "https://i.ytimg.com/vi/vidKsamil002/default.jpg",
+            "width": 120,
+            "height": 90
+          },
+          "high": {
+            "url": "https://i.ytimg.com/vi/vidKsamil002/hqdefault.jpg",
+            "width": 480,
+            "height": 360
+          }
+        },
+        "channelTitle": "Slow Travel",
+        "tags": [
+          "ksamil",
+          "albania",
+          "beach"
+        ],
+        "categoryId": "19",
+        "liveBroadcastContent": "none",
+        "defaultAudioLanguage": "en",
+        "localized": {
+          "title": "Ksamil on a budget",
+          "description": "Shot in Ksamil, Albania. #ksamil #albania"
+        }
+      },
+      "contentDetails": {
+        "duration": "PT4M13S",
+        "dimension": "2d",
+        "definition": "hd",
+        "caption": "false",
+        "licensedContent": false,
+        "projection": "rectangular"
+      },
+      "status": {
+        "uploadStatus": "processed",
+        "privacyStatus": "public",
+        "license": "youtube",
+        "embeddable": true,
+        "publicStatsViewable": true,
+        "madeForKids": false
+      },
+      "statistics": {
+        "viewCount": "15234",
+        "likeCount": "812",
+        "favoriteCount": "0",
+        "commentCount": "47"
+      },
+      "recordingDetails": {
+        "locationDescription": "Ksamil",
+        "location": {
+          "latitude": 39.7689,
+          "longitude": 20.0003,
+          "altitude": 0
+        },
+        "recordingDate": "2026-06-20T00:00:00Z"
+      }
+    },
+    {
+      "kind": "youtube#video",
+      "etag": "e-vidKsamil001",
+      "id": "vidKsamil001",
+      "snippet": {
+        "publishedAt": "2026-07-01T09:00:00Z",
+        "channelId": "UCaaaaaaaaaaaaaaaaaaaaaa",
+        "title": "Ksamil islands",
+        "description": "Shot in Ksamil, Albania. #ksamil #albania",
+        "thumbnails": {
+          "default": {
+            "url": "https://i.ytimg.com/vi/vidKsamil001/default.jpg",
+            "width": 120,
+            "height": 90
+          },
+          "high": {
+            "url": "https://i.ytimg.com/vi/vidKsamil001/hqdefault.jpg",
+            "width": 480,
+            "height": 360
+          }
+        },
+        "channelTitle": "Balkan Drone",
+        "tags": [
+          "ksamil",
+          "albania",
+          "beach"
+        ],
+        "categoryId": "19",
+        "liveBroadcastContent": "none",
+        "defaultAudioLanguage": "en",
+        "localized": {
+          "title": "Ksamil islands",
+          "description": "Shot in Ksamil, Albania. #ksamil #albania"
+        }
+      },
+      "contentDetails": {
+        "duration": "PT4M13S",
+        "dimension": "2d",
+        "definition": "hd",
+        "caption": "false",
+        "licensedContent": false,
+        "projection": "rectangular"
+      },
+      "status": {
+        "uploadStatus": "processed",
+        "privacyStatus": "public",
+        "license": "youtube",
+        "embeddable": true,
+        "publicStatsViewable": true,
+        "madeForKids": false
+      },
+      "statistics": {
+        "viewCount": "15234",
+        "likeCount": "812",
+        "favoriteCount": "0",
+        "commentCount": "47"
+      },
+      "recordingDetails": {
+        "locationDescription": "Ksamil",
+        "location": {
+          "latitude": 39.7689,
+          "longitude": 20.0003,
+          "altitude": 0
+        },
+        "recordingDate": "2026-06-20T00:00:00Z"
+      }
+    },
+    {
+      "kind": "youtube#video",
+      "etag": "e-vidPrivate000",
+      "id": "vidPrivate000",
+      "snippet": {
+        "publishedAt": "2026-06-30T09:00:00Z",
+        "channelId": "UCdddddddddddddddddddddd",
+        "title": "Went private after indexing",
+        "description": "Shot in Ksamil, Albania. #ksamil #albania",
+        "thumbnails": {
+          "default": {
+            "url": "https://i.ytimg.com/vi/vidPrivate000/default.jpg",
+            "width": 120,
+            "height": 90
+          },
+          "high": {
+            "url": "https://i.ytimg.com/vi/vidPrivate000/hqdefault.jpg",
+            "width": 480,
+            "height": 360
+          }
+        },
+        "channelTitle": "Y",
+        "tags": [
+          "ksamil",
+          "albania",
+          "beach"
+        ],
+        "categoryId": "19",
+        "liveBroadcastContent": "none",
+        "defaultAudioLanguage": "en",
+        "localized": {
+          "title": "Went private after indexing",
+          "description": "Shot in Ksamil, Albania. #ksamil #albania"
+        }
+      },
+      "contentDetails": {
+        "duration": "PT4M13S",
+        "dimension": "2d",
+        "definition": "hd",
+        "caption": "false",
+        "licensedContent": false,
+        "projection": "rectangular"
+      },
+      "status": {
+        "uploadStatus": "processed",
+        "privacyStatus": "private",
+        "license": "youtube",
+        "embeddable": true,
+        "publicStatsViewable": true,
+        "madeForKids": false
+      },
+      "statistics": {
+        "viewCount": "15234",
+        "likeCount": "812",
+        "favoriteCount": "0",
+        "commentCount": "47"
+      },
+      "recordingDetails": {
+        "locationDescription": "Ksamil",
+        "location": {
+          "latitude": 39.7689,
+          "longitude": 20.0003,
+          "altitude": 0
+        },
+        "recordingDate": "2026-06-20T00:00:00Z"
+      }
+    }
+  ],
+  "pageInfo": {
+    "totalResults": 4,
+    "resultsPerPage": 4
+  }
+}

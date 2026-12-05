@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# A newer push cancels the run in progress, to stay well inside the free minutes.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Throwaway values for the CI database only. Real secrets live in the secrets manager.
+      POSTGRES_PASSWORD: ci_password
+      DATABASE_ADMIN_URL: postgres://hub:ci_password@127.0.0.1:5432/hub
+      APP_DB_PASSWORD: ci_app_password
+      DATABASE_URL: postgres://hub_app:ci_app_password@127.0.0.1:5432/hub
+      JWT_SECRET: ci-only-secret-ci-only-secret-ci-only-secret
+      REDIS_URL: redis://127.0.0.1:6379
+      # Zero spend. CI makes no call to any provider: every test uses fakes.
+      PAID_SERVICES_ENABLED: "false"
+      # Database tests must run in CI, never skip.
+      REQUIRE_DB: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build and start Postgres (PostGIS + pgvector) and Redis
+        run: docker compose up -d --build --wait postgres redis
+      - run: pnpm build
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm db:migrate
+      - run: pnpm test

@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1796462433939,
+      "tag": "0000_goofy_corsair",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796462460671,
+      "tag": "0001_rls_and_roles",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796464647725,
+      "tag": "0002_cheerful_tattoo",
+      "breakpoints": true
+    }
+  ]
+}

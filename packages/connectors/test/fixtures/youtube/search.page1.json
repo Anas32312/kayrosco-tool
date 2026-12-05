@@ -1,0 +1,15 @@
+{
+  "kind": "youtube#searchListResponse",
+  "etag": "etag-s1",
+  "nextPageToken": "PAGE2",
+  "regionCode": "AL",
+  "pageInfo": { "totalResults": 3, "resultsPerPage": 2 },
+  "items": [
+    { "kind": "youtube#searchResult", "etag": "e1", "id": { "kind": "youtube#video", "videoId": "vidKsamil003" },
+      "snippet": { "publishedAt": "2026-07-03T09:00:00Z", "channelId": "UCaaaaaaaaaaaaaaaaaaaaaa", "title": "Ksamil beaches by drone", "description": "…", "thumbnails": {}, "channelTitle": "Balkan Drone", "liveBroadcastContent": "none" } },
+    { "kind": "youtube#searchResult", "etag": "e2", "id": { "kind": "youtube#video", "videoId": "vidKsamil002" },
+      "snippet": { "publishedAt": "2026-07-02T09:00:00Z", "channelId": "UCbbbbbbbbbbbbbbbbbbbbbb", "title": "Ksamil on a budget", "description": "…", "thumbnails": {}, "channelTitle": "Slow Travel", "liveBroadcastContent": "none" } },
+    { "kind": "youtube#searchResult", "etag": "e3", "id": { "kind": "youtube#channel", "channelId": "UCcccccccccccccccccccccc" },
+      "snippet": { "publishedAt": "2020-01-01T00:00:00Z", "channelId": "UCcccccccccccccccccccccc", "title": "A channel, not a video", "description": "", "thumbnails": {}, "channelTitle": "X", "liveBroadcastContent": "none" } }
+  ]
+}
