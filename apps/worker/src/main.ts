@@ -11,7 +11,10 @@ import { createEnrichmentProvider } from './pipeline/enrichment.js';
 import { processIngestJob } from './pipeline/ingest.js';
 import { S3RawStore } from './pipeline/raw-store.js';
 import { loadConfig } from './config.js';
+import { runAlertTick } from './alerts.js';
 import { runEngagementTick } from './engagement.js';
+import { runPurgeTick } from './purge.js';
+import { runWebhookTick } from './webhooks.js';
 import { Metrics } from './metrics.js';
 import { BullJobQueue, QUEUES, type CollectPayload, type EnrichPayload, type IngestPayload } from './queue.js';
 import { buildRegistry } from './registry.js';
@@ -48,6 +51,9 @@ async function main(): Promise<void> {
   const ingestQueue = new Queue(QUEUES.ingest, connection);
   const engagementQueue = new Queue(QUEUES.engagement, connection);
   const enrichQueue = new Queue(QUEUES.enrich, connection);
+  const webhookQueue = new Queue(QUEUES.webhooks, connection);
+  const alertQueue = new Queue(QUEUES.alerts, connection);
+  const purgeQueue = new Queue(QUEUES.purge, connection);
   const queue = new BullJobQueue(collectQueue, ingestQueue, enrichQueue);
 
   const raw = new S3RawStore({ endpoint: config.S3_ENDPOINT, region: config.S3_REGION, bucket: config.S3_BUCKET, accessKeyId: config.S3_ACCESS_KEY, secretAccessKey: config.S3_SECRET_KEY });
@@ -59,6 +65,11 @@ async function main(): Promise<void> {
   // The scheduler looks for due targets every minute; engagement is checked every 15.
   await schedulerQueue.upsertJobScheduler('tick', { every: 60_000 }, { name: 'tick', opts: { removeOnComplete: 100, removeOnFail: 500 } });
   await engagementQueue.upsertJobScheduler('tick', { every: 15 * 60_000 }, { name: 'tick', opts: { removeOnComplete: 100, removeOnFail: 500 } });
+
+  const tick = { name: 'tick', opts: { removeOnComplete: 50, removeOnFail: 200 } };
+  await webhookQueue.upsertJobScheduler('tick', { every: 30_000 }, tick);
+  await alertQueue.upsertJobScheduler('tick', { every: 5 * 60_000 }, tick);
+  await purgeQueue.upsertJobScheduler('tick', { every: 15 * 60_000 }, tick);
 
   const workers = [
     new Worker(
@@ -117,6 +128,33 @@ async function main(): Promise<void> {
       },
       { ...connection, concurrency: 1 },
     ),
+    new Worker(
+      QUEUES.webhooks,
+      async () => {
+        const result = await runWebhookTick({ db, now: Date.now, allowPrivate: config.WEBHOOK_ALLOW_PRIVATE && process.env.NODE_ENV !== 'production' });
+        if (result.delivered || result.retrying || result.failed) log.info(result, 'webhook tick');
+        return result;
+      },
+      { ...connection, concurrency: 1 },
+    ),
+    new Worker(
+      QUEUES.alerts,
+      async () => {
+        const result = await runAlertTick({ db, now: Date.now });
+        if (result.sent) log.info(result, 'alert tick');
+        return result;
+      },
+      { ...connection, concurrency: 1 },
+    ),
+    new Worker(
+      QUEUES.purge,
+      async () => {
+        const result = await runPurgeTick({ db, raw });
+        if (result.purged || result.failed) log.info(result, 'purge tick');
+        return result;
+      },
+      { ...connection, concurrency: 1 },
+    ),
   ];
   for (const worker of workers) worker.on('failed', (job, err) => log.error({ queue: worker.name, jobId: job?.id, err: err.message }, 'job failed'));
 
@@ -126,7 +164,7 @@ async function main(): Promise<void> {
     stopping = true;
     log.info({ signal }, 'shutting down');
     await Promise.all(workers.map((w) => w.close()));
-    await Promise.all([schedulerQueue.close(), collectQueue.close(), ingestQueue.close(), enrichQueue.close(), engagementQueue.close()]);
+    await Promise.all([schedulerQueue.close(), collectQueue.close(), ingestQueue.close(), enrichQueue.close(), engagementQueue.close(), webhookQueue.close(), alertQueue.close(), purgeQueue.close()]);
     raw.close();
     await renderer?.close();
     metricsServer?.close();

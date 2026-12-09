@@ -8,7 +8,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hub_dev_password}
       POSTGRES_DB: ${POSTGRES_DB:-hub}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -21,7 +21,7 @@ services:
     image: redis:7-alpine
     ports:
       # Set REDIS_PORT if 6379 is taken on the host (and change REDIS_URL to match).
-      - "${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -38,9 +38,94 @@ services:
       ROOT_ACCESS_KEY: ${S3_ACCESS_KEY:-hubdev}
       ROOT_SECRET_KEY: ${S3_SECRET_KEY:-hub_dev_s3_secret}
     ports:
-      - "${S3_PORT:-9000}:7070"
+      - "127.0.0.1:${S3_PORT:-9000}:7070"
     volumes:
       - s3data:/data
+
+  # ---------------------------------------------------------------- the application
+  # `docker compose up --build` starts everything. Before the first run: node scripts/init-env.mjs
+  # (creates .env with random secrets). Only the panel and the API listen outside the containers,
+  # and only on this machine; put a TLS reverse proxy in front before exposing them.
+
+  # One-shot: apply migrations, then seed the first tenant, its owner and ten Albanian places.
+  migrate:
+    build: { context: ., target: tools }
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment: &db-admin
+      DATABASE_ADMIN_URL: postgres://${POSTGRES_USER:-hub}:${POSTGRES_PASSWORD:-hub_dev_password}@postgres:5432/${POSTGRES_DB:-hub}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-hub_app_dev_password}
+      SEED_OWNER_EMAIL: ${SEED_OWNER_EMAIL:?run node scripts/init-env.mjs first}
+      SEED_OWNER_PASSWORD: ${SEED_OWNER_PASSWORD:?run node scripts/init-env.mjs first}
+    restart: "no"
+
+  api:
+    build: { context: ., target: api }
+    restart: unless-stopped
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgres://hub_app:${APP_DB_PASSWORD:-hub_app_dev_password}@postgres:5432/${POSTGRES_DB:-hub}
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:?run node scripts/init-env.mjs first}
+      API_PORT: "4000"
+      PAID_SERVICES_ENABLED: ${PAID_SERVICES_ENABLED:-false}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+    ports:
+      - "127.0.0.1:${API_PORT:-4000}:4000"
+
+  worker:
+    build: { context: ., target: worker }
+    restart: unless-stopped
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      s3: { condition: service_started }
+    environment:
+      DATABASE_URL: postgres://hub_app:${APP_DB_PASSWORD:-hub_app_dev_password}@postgres:5432/${POSTGRES_DB:-hub}
+      REDIS_URL: redis://redis:6379
+      S3_ENDPOINT: http://s3:7070
+      S3_BUCKET: ${S3_BUCKET:-hub-raw}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-hubdev}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-hub_dev_s3_secret}
+      PAID_SERVICES_ENABLED: ${PAID_SERVICES_ENABLED:-false}
+      YOUTUBE_API_KEY: ${YOUTUBE_API_KEY:-}
+      CRAWLER_USER_AGENT: ${CRAWLER_USER_AGENT:-}
+      ENRICHMENT_PROVIDER: ${ENRICHMENT_PROVIDER:-fake}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+
+  panel:
+    build: { context: ., target: panel }
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      API_URL: http://api:4000
+      # The panel is served over plain http on this machine. Set true behind TLS.
+      PANEL_COOKIE_SECURE: ${PANEL_COOKIE_SECURE:-false}
+    ports:
+      - "127.0.0.1:${PANEL_PORT:-3000}:3000"
+
+  # Daily encrypted database backup (see scripts/backup.sh). Start with:  docker compose --profile backup up -d backup
+  backup:
+    profiles: ["backup"]
+    build: ./docker/postgres
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-hub}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-hub_dev_password}
+      PGDATABASE: ${POSTGRES_DB:-hub}
+      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:-}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+    volumes:
+      - ./scripts:/scripts:ro
+      - ./backups:/backups
+    entrypoint: ["/bin/sh", "-c", "while true; do /scripts/backup.sh /backups || echo backup failed >&2; sleep 86400; done"]
 
 volumes:
   pgdata:

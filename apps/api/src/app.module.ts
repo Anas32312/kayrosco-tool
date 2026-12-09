@@ -20,6 +20,13 @@ import { SourcesController } from './sources/sources.controller.js';
 import { SourcesService } from './sources/sources.service.js';
 import { TargetsController } from './targets/targets.controller.js';
 import { TargetsService } from './targets/targets.service.js';
+import { IntegrationsController } from './integrations/integrations.controller.js';
+import { IntegrationsService } from './integrations/integrations.service.js';
+import { TakedownsController } from './takedowns/takedowns.controller.js';
+import { TakedownsService } from './takedowns/takedowns.service.js';
+import { ApiKeyGuard } from './v1/api-key.guard.js';
+import { V1Controller, V1DocsController } from './v1/v1.controller.js';
+import { V1Service } from './v1/v1.service.js';
 import { UsersController } from './users/users.controller.js';
 import { UsersService } from './users/users.service.js';
 
@@ -64,6 +71,14 @@ export class CollectionModule {}
 @Module({ controllers: [ReviewController, PlacesController, DashboardController], providers: [ReviewService] })
 export class ContentModule {}
 
+/** Takedowns, API keys, webhooks and alert channels. */
+@Module({ controllers: [TakedownsController, IntegrationsController], providers: [TakedownsService, IntegrationsService] })
+export class GovernanceModule {}
+
+/** The public, API-key protected content API. */
+@Module({ controllers: [V1Controller, V1DocsController], providers: [V1Service, ApiKeyGuard] })
+export class V1Module {}
+
 @Module({
   imports: [
     PlatformModule,
@@ -82,6 +97,8 @@ export class ContentModule {}
     AuditModule,
     CollectionModule,
     ContentModule,
+    GovernanceModule,
+    V1Module,
   ],
   controllers: [HealthController],
 })

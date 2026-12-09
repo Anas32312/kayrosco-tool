@@ -17,6 +17,8 @@ export const PERMISSIONS = [
   'takedowns:manage',
   'alerts:manage',
   'analytics:read',
+  /** API keys and webhooks. */
+  'integrations:manage',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 

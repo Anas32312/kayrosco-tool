@@ -1,0 +1,100 @@
+'use client';
+
+import { ROLES } from '@hub/core';
+import { useState, type FormEvent } from 'react';
+import { useUser } from '@/components/shell';
+import { Badge, Button, Card, Field, Input, Notice, PageHeader, Select } from '@/components/ui';
+import { api, errorText } from '@/lib/api';
+import { relativeTime } from '@/lib/format';
+import { useLoad } from '@/lib/use-load';
+
+interface UserRow { id: string; email: string; displayName: string; role: (typeof ROLES)[number]; active: boolean; lastLoginAt?: string | null }
+interface AuditRow { id: string; at: string; action: string; entity: string; entityId: string | null; userId: string | null; ip: string | null }
+
+function Users() {
+  const me = useUser();
+  const { data, error, reload } = useLoad<{ items: UserRow[] }>('users');
+  const [err, setErr] = useState<string>();
+  async function create(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const f = new FormData(form);
+    setErr(undefined);
+    try {
+      await api('users', { method: 'POST', body: { email: f.get('email'), displayName: f.get('name'), role: f.get('role'), password: f.get('password') } });
+      form.reset();
+      await reload();
+    } catch (x) {
+      setErr(errorText(x));
+    }
+  }
+  async function patch(id: string, body: object) {
+    setErr(undefined);
+    try { await api(`users/${id}`, { method: 'PATCH', body }); await reload(); } catch (x) { setErr(errorText(x)); }
+  }
+  return (
+    <section aria-labelledby="users" className="space-y-3">
+      <h2 id="users" className="text-base font-semibold">Users and roles</h2>
+      {(err ?? error) && <Notice tone="bad">{err ?? error}</Notice>}
+      {me.can('users:manage') && (
+        <form onSubmit={create} className="flex flex-wrap items-end gap-2">
+          <Field label="Email"><Input name="email" type="email" required /></Field>
+          <Field label="Name"><Input name="name" required /></Field>
+          <Field label="Role"><Select name="role" defaultValue="viewer">{ROLES.map((r) => <option key={r}>{r}</option>)}</Select></Field>
+          <Field label="Password" hint="At least 12 characters"><Input name="password" type="password" minLength={12} required autoComplete="new-password" /></Field>
+          <Button type="submit" variant="primary">Add user</Button>
+        </form>
+      )}
+      {data?.items.map((u) => (
+        <Card key={u.id} className="flex flex-wrap items-center gap-3 p-3">
+          <span className="font-medium">{u.displayName}</span>
+          <span className="text-sm text-muted">{u.email}</span>
+          <Badge tone={u.active ? 'good' : 'neutral'}>{u.active ? 'active' : 'disabled'}</Badge>
+          {me.can('users:manage') ? (
+            <span className="ml-auto flex gap-2">
+              <Select aria-label={`Role of ${u.displayName}`} value={u.role} onChange={(e) => void patch(u.id, { role: e.target.value })}>{ROLES.map((r) => <option key={r}>{r}</option>)}</Select>
+              <Button size="sm" onClick={() => void patch(u.id, { active: !u.active })}>{u.active ? 'Disable' : 'Enable'}</Button>
+            </span>
+          ) : <Badge className="ml-auto">{u.role}</Badge>}
+        </Card>
+      ))}
+    </section>
+  );
+}
+
+function Audit() {
+  const { data, error } = useLoad<{ items: AuditRow[] }>('audit-log?limit=100');
+  return (
+    <section aria-labelledby="audit" className="space-y-3">
+      <h2 id="audit" className="text-base font-semibold">Audit log</h2>
+      <p className="text-sm text-muted">Every change by a person, newest first. It cannot be edited or deleted.</p>
+      {error && <Notice tone="bad">{error}</Notice>}
+      <Card className="overflow-x-auto">
+        <table className="w-full text-left text-sm">
+          <thead className="border-b border-line text-xs text-muted"><tr><th className="p-2">When</th><th className="p-2">Action</th><th className="p-2">What</th><th className="p-2">Address</th></tr></thead>
+          <tbody>
+            {data?.items.map((a) => (
+              <tr key={a.id} className="border-b border-line last:border-0">
+                <td className="p-2 whitespace-nowrap" title={a.at}>{relativeTime(a.at)}</td>
+                <td className="p-2">{a.action}</td>
+                <td className="p-2 text-muted">{a.entity}{a.entityId ? ` ${a.entityId.slice(0, 8)}` : ''}</td>
+                <td className="p-2 text-muted">{a.ip ?? ''}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Card>
+    </section>
+  );
+}
+
+export default function AdminPage() {
+  const user = useUser();
+  return (
+    <div className="space-y-8">
+      <PageHeader title="Team and audit" />
+      {user.can('users:read') ? <Users /> : <Notice tone="warn">Your role cannot see users.</Notice>}
+      {user.can('audit:read') && <Audit />}
+    </div>
+  );
+}

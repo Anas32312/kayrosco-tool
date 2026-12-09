@@ -29,6 +29,20 @@
       "when": 1796468755497,
       "tag": "0003_damp_warlock",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796835899895,
+      "tag": "0004_nostalgic_may_parker",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796836102716,
+      "tag": "0005_search_extensions",
+      "breakpoints": true
     }
   ]
 }

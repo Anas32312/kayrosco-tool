@@ -436,3 +436,93 @@ export const takedownRequests = pgTable(
   },
   (t) => [index('takedown_requests_status_idx').on(t.tenantId, t.status, t.dueAt)],
 );
+
+// ---------------------------------------------------------------- integrations (M6)
+
+/** Keys the website uses to read the content API. Only a hash is stored; the key is shown once. */
+export const apiKeys = pgTable(
+  'api_keys',
+  {
+    id: id(),
+    tenantId: tenantId(),
+    name: text('name').notNull(),
+    /** First characters of the key, so people can tell keys apart. Not secret. */
+    prefix: text('prefix').notNull(),
+    /** SHA-256 of the whole key, hex. */
+    keyHash: text('key_hash').notNull(),
+    active: boolean('active').notNull().default(true),
+    rateLimitPerMinute: integer('rate_limit_per_minute').notNull().default(120),
+    lastUsedAt: ts('last_used_at'),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('api_keys_hash_unique').on(t.keyHash), index('api_keys_tenant_idx').on(t.tenantId)],
+);
+
+/** Where to tell the website about changes (content.published, content.unpublished). */
+export const webhooks = pgTable(
+  'webhooks',
+  {
+    id: id(),
+    tenantId: tenantId(),
+    url: text('url').notNull(),
+    /** Signs each delivery (HMAC-SHA256). Shown once when the webhook is created. */
+    secret: text('secret').notNull(),
+    events: jsonb('events').$type<string[]>().notNull(),
+    active: boolean('active').notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [index('webhooks_tenant_idx').on(t.tenantId)],
+);
+
+/** Outbox: written in the same transaction as the change it reports, sent by the worker. */
+export const webhookDeliveries = pgTable(
+  'webhook_deliveries',
+  {
+    id: id(),
+    tenantId: tenantId(),
+    webhookId: uuid('webhook_id')
+      .notNull()
+      .references(() => webhooks.id, { onDelete: 'cascade' }),
+    event: text('event').notNull(),
+    contentItemId: uuid('content_item_id').references(() => contentItems.id, { onDelete: 'set null' }),
+    payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
+    status: text('status').notNull().default('pending'),
+    attempts: integer('attempts').notNull().default(0),
+    nextAttemptAt: ts('next_attempt_at').notNull().defaultNow(),
+    lastStatusCode: integer('last_status_code'),
+    lastError: text('last_error'),
+    deliveredAt: ts('delivered_at'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('webhook_deliveries_due_idx').on(t.status, t.nextAttemptAt), index('webhook_deliveries_webhook_idx').on(t.webhookId, t.createdAt)],
+);
+
+/** Where alerts go: a Slack incoming webhook or a Telegram chat. */
+export const alertChannels = pgTable(
+  'alert_channels',
+  {
+    id: id(),
+    tenantId: tenantId(),
+    kind: text('kind').notNull(),
+    name: text('name').notNull(),
+    /** slack: { url }. telegram: { chatId }. */
+    config: jsonb('config').$type<Record<string, string>>().notNull(),
+    enabled: boolean('enabled').notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [index('alert_channels_tenant_idx').on(t.tenantId)],
+);
+
+/** When each alert was last sent, so a problem that lasts is reported once, not every few minutes. */
+export const alertState = pgTable(
+  'alert_state',
+  {
+    id: id(),
+    tenantId: tenantId(),
+    key: text('key').notNull(),
+    lastSentAt: ts('last_sent_at').notNull(),
+    lastMessage: text('last_message'),
+  },
+  (t) => [uniqueIndex('alert_state_key_unique').on(t.tenantId, t.key)],
+);

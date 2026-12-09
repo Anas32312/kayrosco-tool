@@ -9,6 +9,9 @@ export const QUEUES = {
   ingest: 'hub-ingest',
   enrich: 'hub-enrich',
   engagement: 'hub-engagement',
+  webhooks: 'hub-webhooks',
+  alerts: 'hub-alerts',
+  purge: 'hub-purge',
 } as const;
 
 /** Lower number runs first. "Run now" jumps the queue. */

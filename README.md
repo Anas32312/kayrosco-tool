@@ -13,8 +13,8 @@ Architecture" (4 Dec 2026). Decisions taken while building are in [docs/adr](doc
 | M2 | Connector interface, router, YouTube + Google Places connectors | Done (fixtures synthetic until API keys exist) |
 | M3 | Scheduler, cursors, TikTok via Apify, web connectors | Done (no live provider call yet; browser renderer not run) |
 | M4 | Pipeline: normalise, dedupe, place linking, AI enrichment | Done (free deterministic enrichment by default; Claude provider built, never called) |
-| M5 | Panel: targets, sources, review queue, dashboard | Done (run with pnpm; containers for the apps come with M6) |
-| M6 | Content API, webhooks, alerts, takedowns, deploy scripts | Not started |
+| M5 | Panel: targets, sources, review queue, dashboard | Done |
+| M6 | Content API, webhooks, alerts, takedowns, deploy scripts | Done (see docs/adr/0010-content-api.md and docs/runbook.md) |
 
 ## Zero spend (current rule)
 
@@ -37,7 +37,7 @@ and `packages/core/test/spend.test.ts`. Details in [ADR 0007](docs/adr/0007-zero
 ## Layout
 
 ```
-apps/api            NestJS admin API (auth, users, audit log). Content API /v1 comes in M6.
+apps/api            NestJS API: admin API for the panel, and the key-protected content API under /v1.
 apps/worker         Scheduler, collection jobs, engagement refresh (BullMQ). See apps/worker/README.md
 apps/panel          Next.js control panel: dashboard, review queue, watch targets, sources
 packages/core       Domain vocabulary and the role/permission matrix

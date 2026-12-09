@@ -11,6 +11,10 @@ const schema = z.object({
   REDIS_URL: z.string().min(1).optional(),
   /** Zero-spend switch, the same variable the worker reads. Only "true" or "1" turn it on. */
   PAID_SERVICES_ENABLED: z.string().optional(),
+  /** Development only: allow http:// and local addresses for webhooks. */
+  WEBHOOK_ALLOW_PRIVATE: z.string().optional(),
+  /** Only to tell the panel whether Telegram alerts can be sent. The worker sends them. */
+  TELEGRAM_BOT_TOKEN: z.string().optional(),
 });
 
 export interface AppConfig {
@@ -22,6 +26,8 @@ export interface AppConfig {
   logLevel: string;
   redisUrl: string | undefined;
   paidServicesEnabled: boolean;
+  allowPrivateWebhooks: boolean;
+  telegramConfigured: boolean;
 }
 
 export const APP_CONFIG = Symbol('APP_CONFIG');
@@ -47,5 +53,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     logLevel: v.LOG_LEVEL,
     redisUrl: v.REDIS_URL,
     paidServicesEnabled: v.PAID_SERVICES_ENABLED === 'true' || v.PAID_SERVICES_ENABLED === '1',
+    allowPrivateWebhooks: v.WEBHOOK_ALLOW_PRIVATE === 'true' && v.NODE_ENV !== 'production',
+    telegramConfigured: Boolean(v.TELEGRAM_BOT_TOKEN),
   };
 }

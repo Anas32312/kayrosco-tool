@@ -1,5 +1,5 @@
 import { SUMMARY_LANGUAGES, type Category, type ContentStatus, type ModerationAction, type Source, type SummaryLanguage } from '@hub/core';
-import { authors, contentItems, contentSources, engagementSnapshots, enrichments, moderationActions, places, users, type Tx } from '@hub/db';
+import { authors, contentItems, queueContentEvent, contentSources, engagementSnapshots, enrichments, moderationActions, places, users, type Tx } from '@hub/db';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { and, asc, desc, eq, ilike, inArray, isNull, or, sql, type SQL } from '@hub/db';
 import { AuditService } from '../audit/audit.service.js';
@@ -29,7 +29,7 @@ export interface EditInput {
 }
 
 type ItemRow = typeof contentItems.$inferSelect;
-interface EnrichmentView {
+export interface EnrichmentView {
   contentItemId: string;
   model: string;
   category: string | null;
@@ -54,7 +54,7 @@ const ALLOWED: Record<Action, readonly ContentStatus[]> = {
 const PAST: Record<Action, string> = { approve: 'approved', reject: 'rejected', unpublish: 'unpublished', edit: 'edited', change_place: 'given another place', merge: 'merged' };
 
 /** The machine's newest enrichment with the moderator's edits laid over it. */
-function effectiveEnrichment(rows: EnrichmentView[]) {
+export function effectiveEnrichment(rows: EnrichmentView[]) {
   const human = rows.find((r) => r.model === MODERATOR_MODEL);
   const machine = rows.filter((r) => r.model !== MODERATOR_MODEL).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
   if (!human && !machine) return null;
@@ -219,6 +219,9 @@ export class ReviewService {
     await this.database.withTenant(actor.tenantId, async (tx) => {
       const before = await this.lock(tx, id, action);
       await tx.update(contentItems).set({ status, updatedAt: new Date() }).where(eq(contentItems.id, id));
+      // Tell the website, in the same transaction: either both happen or neither.
+      if (action === 'approve') await queueContentEvent(tx, actor.tenantId, 'content.published', { contentItemId: id, placeId: before.placeId });
+      if (action === 'unpublish') await queueContentEvent(tx, actor.tenantId, 'content.unpublished', { contentItemId: id, placeId: before.placeId, reason: 'unpublished' });
       await this.log(tx, actor, ip, id, action, note, { status: before.status }, { status });
     });
     return this.get(actor, id);
@@ -255,6 +258,7 @@ export class ReviewService {
         if (input.summaries !== undefined) changes.summaries = summaries;
       }
       if (Object.keys(changes).length === 0) throw new BadRequestException('Nothing to change');
+      if (before.status === 'published') await queueContentEvent(tx, actor.tenantId, 'content.published', { contentItemId: id, placeId: before.placeId, reason: 'updated' });
       await this.log(tx, actor, ip, id, 'edit', input.note, { title: before.title }, changes);
     });
     return this.get(actor, id);
@@ -272,6 +276,8 @@ export class ReviewService {
         .update(contentItems)
         .set({ placeId, placeConfidence: placeId ? 1 : null, placeMethod: placeId ? 'moderator' : null, updatedAt: new Date() })
         .where(eq(contentItems.id, id));
+      // A published item moved to another place: the website must refresh both.
+      if (before.status === 'published') await queueContentEvent(tx, actor.tenantId, 'content.published', { contentItemId: id, placeId, reason: 'updated' });
       await this.log(tx, actor, ip, id, 'change_place', note, { placeId: before.placeId, method: before.placeMethod }, { placeId });
     });
     return this.get(actor, id);

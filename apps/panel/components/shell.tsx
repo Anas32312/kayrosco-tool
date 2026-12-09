@@ -22,6 +22,9 @@ const NAV: { href: string; label: string; permission?: Permission }[] = [
   { href: '/review', label: 'Review queue', permission: 'content:read' },
   { href: '/targets', label: 'Watch targets', permission: 'targets:read' },
   { href: '/sources', label: 'Sources', permission: 'sources:read' },
+  { href: '/takedowns', label: 'Takedowns', permission: 'takedowns:manage' },
+  { href: '/integrations', label: 'Integrations', permission: 'integrations:manage' },
+  { href: '/admin', label: 'Team & audit', permission: 'users:read' },
 ];
 
 export function Shell({ user, children }: { user: SessionUser; children: ReactNode }) {

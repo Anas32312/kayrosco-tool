@@ -26,6 +26,8 @@ const schema = z.object({
    * called, whatever else is configured.
    */
   PAID_SERVICES_ENABLED: flag,
+  /** Development only: webhooks may use http and private addresses. Ignored when NODE_ENV=production. */
+  WEBHOOK_ALLOW_PRIVATE: flag,
   /** Paid connectors need their own flag as well as PAID_SERVICES_ENABLED. Both default to off. */
   APIFY_ENABLED: flag,
   GOOGLE_PLACES_ENABLED: flag,
