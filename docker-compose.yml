@@ -44,7 +44,7 @@ services:
 
   # ---------------------------------------------------------------- the application
   # `docker compose up --build` starts everything. Before the first run: node scripts/init-env.mjs
-  # (creates .env with random secrets). Only the panel and the API listen outside the containers,
+  # (creates .env with random secrets); without it the migrate step and the API stop with a clear message. Only the panel and the API listen outside the containers,
   # and only on this machine; put a TLS reverse proxy in front before exposing them.
 
   # One-shot: apply migrations, then seed the first tenant, its owner and ten Albanian places.
@@ -55,8 +55,8 @@ services:
     environment: &db-admin
       DATABASE_ADMIN_URL: postgres://${POSTGRES_USER:-hub}:${POSTGRES_PASSWORD:-hub_dev_password}@postgres:5432/${POSTGRES_DB:-hub}
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:-hub_app_dev_password}
-      SEED_OWNER_EMAIL: ${SEED_OWNER_EMAIL:?run node scripts/init-env.mjs first}
-      SEED_OWNER_PASSWORD: ${SEED_OWNER_PASSWORD:?run node scripts/init-env.mjs first}
+      SEED_OWNER_EMAIL: ${SEED_OWNER_EMAIL:-}
+      SEED_OWNER_PASSWORD: ${SEED_OWNER_PASSWORD:-}
     restart: "no"
 
   api:
@@ -68,7 +68,7 @@ services:
     environment:
       DATABASE_URL: postgres://hub_app:${APP_DB_PASSWORD:-hub_app_dev_password}@postgres:5432/${POSTGRES_DB:-hub}
       REDIS_URL: redis://redis:6379
-      JWT_SECRET: ${JWT_SECRET:?run node scripts/init-env.mjs first}
+      JWT_SECRET: ${JWT_SECRET:-}
       API_PORT: "4000"
       PAID_SERVICES_ENABLED: ${PAID_SERVICES_ENABLED:-false}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}

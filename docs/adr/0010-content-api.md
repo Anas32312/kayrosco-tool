@@ -36,7 +36,7 @@ Channels: **Slack** incoming webhook (host `hooks.slack.com` only; the URL is st
 ## Deployment
 
 - One `Dockerfile` builds the workspace once; targets `api`, `worker`, `tools` (migrate + seed), `panel`. `docker compose up --build` runs everything; infrastructure ports bind to 127.0.0.1 only.
-- `node scripts/init-env.mjs` writes `.env` with random secrets; compose refuses to start without `JWT_SECRET` and the seed owner credentials; `scripts/deploy.sh` refuses development passwords.
+- `node scripts/init-env.mjs` writes `.env` with random secrets; the API refuses to start without a real `JWT_SECRET`, and the seed step without owner credentials; `scripts/deploy.sh` refuses development passwords.
 - **Backups:** `scripts/backup.sh` (pg_dump custom format, AES-256 encrypted with `BACKUP_PASSPHRASE`, 14-day retention; compose profile `backup` runs it daily) and `scripts/restore-test.sh` (decrypts, restores into a scratch database, checks rows, drops it). Raw payloads in object storage are **not** backed up: they can be re-collected within provider quota and contain no unique data.
 - Zero-spend is unchanged: `PAID_SERVICES_ENABLED=false` in every container unless set.
 
