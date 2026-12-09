@@ -30,6 +30,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@hub/connectors": "workspace:*",
     "@nestjs/testing": "^12.6.3",
     "@swc/core": "^1.16.30",
     "@types/express": "^5.0.6",

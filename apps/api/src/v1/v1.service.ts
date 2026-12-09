@@ -174,13 +174,14 @@ export class V1Service {
       const engagement = engagementBy.get(r.id);
       const summaries = enrichment?.summaries ?? {};
       // The reader's language first, then English, Albanian, then whatever exists.
-      const summary = summaries[lang] ?? summaries.en ?? summaries.sq ?? Object.values(summaries)[0] ?? null;
+      const summaryLanguage = [lang, 'en', 'sq', ...SUMMARY_LANGUAGES].find((l) => summaries[l as Lang]) as Lang | undefined;
+      const summary = summaryLanguage ? (summaries[summaryLanguage] ?? null) : null;
       return {
         id: r.id,
         type: r.type,
         title: r.title,
         summary,
-        summaryLanguage: summary === null ? null : (SUMMARY_LANGUAGES.find((l) => summaries[l] === summary) ?? null),
+        summaryLanguage: summary === null ? null : (summaryLanguage ?? null),
         category: enrichment?.category ?? null,
         language: r.language,
         publishedAt: r.publishedAt,

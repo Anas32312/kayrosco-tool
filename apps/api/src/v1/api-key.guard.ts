@@ -3,6 +3,7 @@ import { HttpException, HttpStatus, Injectable, UnauthorizedException, type CanA
 import type { Request, Response } from 'express';
 import { Database } from '../db/database.js';
 import { hashApiKey, KEY_PREFIX } from '../integrations/integrations.service.js';
+import { RateCounter } from './rate-counter.js';
 
 export interface ApiClient {
   keyId: string;
@@ -25,17 +26,18 @@ const TOUCH_EVERY_MS = 60_000;
 
 /**
  * Authenticates a request by API key (header X-API-Key, or Authorization: Bearer) and
- * enforces the key's own limit per minute. The counter is in this process: with several
- * API processes each allows the limit, so scale the limit down or share the counter in
- * Redis when that day comes.
+ * enforces the key's own limit per minute. The count is shared through Redis, so several
+ * API processes enforce one limit between them (see rate-counter.ts).
  */
 @Injectable()
 export class ApiKeyGuard implements CanActivate {
   private readonly unknown = new Map<string, number>();
-  private readonly windows = new Map<string, { start: number; count: number }>();
   private readonly touched = new Map<string, number>();
 
-  constructor(private readonly database: Database) {}
+  constructor(
+    private readonly database: Database,
+    private readonly counter: RateCounter,
+  ) {}
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const req = ctx.switchToHttp().getRequest<KeyedRequest>();
@@ -47,17 +49,13 @@ export class ApiKeyGuard implements CanActivate {
     const row = await this.lookup(hash);
     if (!row || !row.active) throw new UnauthorizedException('Unknown or revoked API key');
 
-    const now = Date.now();
-    const window = this.windows.get(row.id);
-    const current = !window || now - window.start >= WINDOW_MS ? { start: now, count: 0 } : window;
-    current.count++;
-    this.windows.set(row.id, current);
-    const remaining = Math.max(0, row.rate_limit_per_minute - current.count);
-    const resetSeconds = Math.max(1, Math.ceil((current.start + WINDOW_MS - now) / 1000));
+    const hit = await this.counter.hit(row.id, WINDOW_MS);
+    const remaining = Math.max(0, row.rate_limit_per_minute - hit.count);
+    const resetSeconds = Math.max(1, Math.ceil(hit.resetMs / 1000));
     res.setHeader('X-RateLimit-Limit', String(row.rate_limit_per_minute));
     res.setHeader('X-RateLimit-Remaining', String(remaining));
     res.setHeader('X-RateLimit-Reset', String(resetSeconds));
-    if (current.count > row.rate_limit_per_minute) {
+    if (hit.count > row.rate_limit_per_minute) {
       res.setHeader('Retry-After', String(resetSeconds));
       throw new HttpException(`Rate limit of ${row.rate_limit_per_minute} requests per minute exceeded`, HttpStatus.TOO_MANY_REQUESTS);
     }

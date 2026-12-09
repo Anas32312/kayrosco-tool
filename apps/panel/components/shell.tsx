@@ -20,6 +20,8 @@ export function useUser(): SessionUser & { can: (permission: Permission) => bool
 const NAV: { href: string; label: string; permission?: Permission }[] = [
   { href: '/', label: 'Dashboard' },
   { href: '/review', label: 'Review queue', permission: 'content:read' },
+  { href: '/library', label: 'Library', permission: 'content:read' },
+  { href: '/places', label: 'Places', permission: 'places:manage' },
   { href: '/targets', label: 'Watch targets', permission: 'targets:read' },
   { href: '/sources', label: 'Sources', permission: 'sources:read' },
   { href: '/takedowns', label: 'Takedowns', permission: 'takedowns:manage' },

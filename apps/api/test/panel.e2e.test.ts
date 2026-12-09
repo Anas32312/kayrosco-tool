@@ -506,6 +506,42 @@ describe.skipIf(!dbTestsEnabled())('panel API', () => {
     });
   });
 
+  it('places: adding, editing and hiding, with roles, checks and audit', async () => {
+    // Viewers and analysts cannot manage places.
+    expect((await http().get('/admin/places/manage').set(as(viewer))).status).toBe(403);
+    expect((await http().post('/admin/places').set(as(analyst)).send({ slug: 'x-y', names: { sq: 'X' }, type: 'beach' })).status).toBe(403);
+
+    const made = await http().post('/admin/places').set(as(moderator)).send({ slug: 'syri-i-kalter', names: { sq: 'Syri i Kaltër', en: 'Blue Eye' }, type: 'attraction', region: 'Vlorë', lat: 39.9236, lon: 20.1928, aliases: ['#BlueEye', 'blueeye', 'syriikalter'] });
+    expect(made.status).toBe(201);
+    const listed = async () => (await http().get('/admin/places/manage').set(as(moderator))).body.items.find((p: { id: string }) => p.id === made.body.id);
+    const created = await listed();
+    expect(created).toMatchObject({ slug: 'syri-i-kalter', names: { sq: 'Syri i Kaltër', en: 'Blue Eye' }, type: 'attraction', active: true, aliases: ['blueeye', 'syriikalter'], published: 0 });
+    expect(created.lat).toBeCloseTo(39.9236, 4);
+    expect(created.lon).toBeCloseTo(20.1928, 4);
+    expect((await audit('place.create'))[0]).toMatchObject({ entityId: made.body.id, userId: moderator.id });
+
+    // Bad input is refused with a reason.
+    expect((await http().post('/admin/places').set(as(moderator)).send({ slug: 'syri-i-kalter', names: { sq: 'Again' }, type: 'attraction' })).status).toBe(409);
+    expect((await http().post('/admin/places').set(as(moderator)).send({ slug: 'Bad Slug', names: { sq: 'A' }, type: 'beach' })).status).toBe(400);
+    expect((await http().post('/admin/places').set(as(moderator)).send({ slug: 'half', names: { sq: 'A' }, type: 'beach', lat: 40 })).status).toBe(400);
+    expect((await http().post('/admin/places').set(as(moderator)).send({ slug: 'far', names: { sq: 'A' }, type: 'beach', lat: 400, lon: 20 })).status).toBe(400);
+    expect((await http().patch(`/admin/places/${made.body.id}`).set(as(moderator)).send({})).status).toBe(400);
+    expect((await http().patch(`/admin/places/${made.body.id}`).set(as(moderator)).send({ slug: 'new-slug' })).status).toBe(400);
+
+    // Editing, then hiding: a hidden place leaves the pickers but stays in the editing list.
+    expect((await http().patch(`/admin/places/${made.body.id}`).set(as(moderator)).send({ names: { sq: 'Syri i Kaltër', en: 'The Blue Eye' }, city: 'Muzinë', lat: null, lon: null })).status).toBe(200);
+    expect(await listed()).toMatchObject({ names: { en: 'The Blue Eye' }, city: 'Muzinë', lat: null, lon: null });
+    expect((await http().patch(`/admin/places/${made.body.id}`).set(as(moderator)).send({ active: false })).status).toBe(200);
+    expect((await http().get('/admin/places').set(as(viewer))).body.items.map((p: { slug: string }) => p.slug)).not.toContain('syri-i-kalter');
+    expect(await listed()).toMatchObject({ active: false });
+    expect((await audit('place.update')).length).toBeGreaterThanOrEqual(2);
+
+    // Another tenant can neither see nor change it.
+    expect((await http().patch(`/admin/places/${made.body.id}`).set(as(otherOwner)).send({ active: true })).status).toBe(404);
+    expect((await http().get('/admin/places/manage').set(as(otherOwner))).body.items).toEqual([]);
+    await fx.admin.db.delete(places).where(eq(places.id, made.body.id));
+  });
+
   it('places: the picker list, per tenant', async () => {
     const res = await http().get('/admin/places').set(as(viewer));
     expect(res.body.items.map((p: { slug: string }) => p.slug)).toEqual(['berat', 'ksamil']);

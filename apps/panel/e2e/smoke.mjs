@@ -212,6 +212,118 @@ try {
     await page.getByText('A reviewer wrote this').waitFor();
   });
 
+  const placeName = `E2E Place ${tag}`;
+
+  await step('library: lists published items with filters and paging text', async () => {
+    await nav('Library');
+    await page.getByRole('heading', { name: 'Content library' }).waitFor();
+    await page.getByRole('table').waitFor();
+    await page.getByText(/^1–\d+ of \d+$/).waitFor();
+    await page.getByLabel('State').selectOption('rejected');
+    await page.getByRole('cell', { name: 'rejected' }).first().waitFor();
+    await shot('8-library');
+  });
+
+  await step('places: add a place, then edit it', async () => {
+    await nav('Places');
+    await page.getByRole('button', { name: 'Add place' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Short name').fill(`e2e-${tag}`);
+    await dialog.getByLabel('Name in Albanian').fill(placeName);
+    await dialog.getByLabel('Type').fill('beach');
+    await dialog.getByLabel('Latitude (optional)').fill('40.1');
+    await dialog.getByRole('button', { name: 'Add place' }).click();
+    await dialog.getByText('Give both latitude and longitude').waitFor();
+    await dialog.getByLabel('Longitude (optional)').fill('19.7');
+    await dialog.getByRole('button', { name: 'Add place' }).click();
+    const card = page.getByRole('group', { name: placeName });
+    await card.waitFor();
+    await card.getByRole('button', { name: 'Edit' }).click();
+    await page.getByRole('dialog').getByLabel('Other spellings and hashtags').fill(`#${tag}beach`);
+    await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
+    await card.getByText(`Also: ${tag}beach`).waitFor();
+    await shot('9-places');
+  });
+
+  await step('takedowns: record a request for the place, see the deadline, reject it', async () => {
+    await nav('Takedowns');
+    await page.getByRole('button', { name: 'Record request' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Who asked').fill(`Requester ${tag}`);
+    await dialog.getByLabel('What to remove').selectOption('place');
+    await dialog.getByLabel('Place', { exact: true }).selectOption({ label: placeName });
+    await dialog.getByRole('button', { name: 'Record request' }).click();
+    const card = page.getByRole('group', { name: `Request from Requester ${tag}` });
+    await card.getByText(/7[12] h left/).waitFor();
+    await shot('10-takedowns');
+    await card.getByRole('button', { name: 'Reject' }).click();
+    await page.getByText('Request rejected.').waitFor();
+    await card.getByText('rejected', { exact: true }).waitFor();
+  });
+
+  await step('places: hide the test place', async () => {
+    await nav('Places');
+    const card = page.getByRole('group', { name: placeName });
+    await card.getByRole('button', { name: 'Hide' }).click();
+    await card.getByText('hidden').waitFor();
+  });
+
+  await step('integrations: an API key is shown once, then revoked and deleted', async () => {
+    await nav('Integrations');
+    const keys = page.locator('section', { has: page.getByRole('heading', { name: 'API keys' }) });
+    await keys.getByLabel('Name').fill(`key-${tag}`);
+    await keys.getByRole('button', { name: 'Create key' }).click();
+    await keys.getByText(/^hub_live_[A-Za-z0-9_-]{40,}$/).waitFor();
+    await keys.getByRole('button', { name: 'I have saved it' }).click();
+    if (await keys.getByText(/^hub_live_[A-Za-z0-9_-]{40,}$/).count()) throw new Error('the key is still on screen');
+    const row = keys.locator('div', { hasText: `key-${tag}` }).last();
+    await row.getByRole('button', { name: 'Revoke' }).click();
+    await row.getByText('revoked').waitFor();
+    await row.getByRole('button', { name: 'Delete' }).click();
+    await keys.getByText(`key-${tag}`).waitFor({ state: 'detached' });
+  });
+
+  await step('integrations: a webhook to a private address is refused; a public one gets a secret', async () => {
+    const hooks = page.locator('section', { has: page.getByRole('heading', { name: 'Webhooks' }) });
+    await hooks.getByLabel('Address').fill('https://10.0.0.1/hook');
+    await hooks.getByRole('button', { name: 'Add webhook' }).click();
+    await hooks.getByText(/private network/).waitFor();
+    await hooks.getByLabel('Address').fill(`https://example.com/hook-${tag}`);
+    await hooks.getByRole('button', { name: 'Add webhook' }).click();
+    await hooks.getByText(/^whsec_/).waitFor();
+    await hooks.getByRole('button', { name: 'I have saved it' }).click();
+    await shot('11-integrations');
+    const row = hooks.locator('div.space-y-2', { hasText: `hook-${tag}` }).last();
+    await row.getByRole('button', { name: 'Delete' }).click();
+    await hooks.getByText(`https://example.com/hook-${tag}`).waitFor({ state: 'detached' });
+  });
+
+  await step('integrations: a Slack channel is stored masked; a non-Slack address is refused', async () => {
+    const channels = page.locator('section', { has: page.getByRole('heading', { name: 'Alert channels' }) });
+    await channels.getByLabel('Name').fill(`chan-${tag}`);
+    await channels.getByLabel('Incoming webhook address').fill('https://example.com/not-slack');
+    await channels.getByRole('button', { name: 'Add channel' }).click();
+    await channels.getByText(/hooks\.slack\.com/).first().waitFor();
+    await channels.getByLabel('Name').fill(`chan-${tag}`);
+    await channels.getByLabel('Incoming webhook address').fill(`https://hooks.slack.com/services/T000/B000/secret${tag}`);
+    await channels.getByRole('button', { name: 'Add channel' }).click();
+    const row = channels.locator('div', { hasText: `chan-${tag}` }).last();
+    await row.waitFor();
+    if (await channels.getByText(`secret${tag}`).count()) throw new Error('the Slack address is shown in full');
+    // "Send test" is not pressed: it would call Slack.
+    await row.getByRole('button', { name: 'Delete' }).click();
+    await channels.getByText(`chan-${tag}`).waitFor({ state: 'detached' });
+  });
+
+  await step('team and audit: users are listed and the audit log has what was just done', async () => {
+    await nav('Team & audit');
+    await page.getByRole('heading', { name: 'Users and roles' }).waitFor();
+    await page.getByText(env.SEED_OWNER_EMAIL).waitFor();
+    await page.getByRole('cell', { name: 'place.create' }).first().waitFor();
+    await page.getByRole('cell', { name: 'api_key.delete' }).first().waitFor();
+    await shot('12-admin');
+  });
+
   await step('sign out ends the session', async () => {
     await page.getByRole('button', { name: 'Sign out' }).click();
     await page.waitForURL('**/login');

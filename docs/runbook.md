@@ -32,3 +32,8 @@ Panel → Takedowns → Record request → Carry out. Deadline is 72 hours; aler
 ## Webhook not arriving
 
 Panel → Integrations → Webhooks lists the last deliveries with status and error. "points to a private address" means the receiver's name resolves to an internal address; fix DNS or use a public endpoint.
+
+## "collation version mismatch" warning from Postgres
+
+It appears after the database image was rebuilt on a newer base system (the data is intact). Once, for each database:
+`docker compose exec postgres psql -U hub -d hub -c "REINDEX DATABASE hub" -c "ALTER DATABASE hub REFRESH COLLATION VERSION"`

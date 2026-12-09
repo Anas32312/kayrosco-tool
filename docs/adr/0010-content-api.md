@@ -6,7 +6,7 @@ Status: accepted.
 
 - **Keys.** One key per website or app, `hub_live_` + 32 random bytes. Only the SHA-256 is stored; the key is shown once. Sent as `X-API-Key` or `Authorization: Bearer`. A key belongs to one tenant, and every query runs inside that tenant's row-level-security scope, so a key can never read another tenant's data.
 - **Revocation is immediate.** A valid key is looked up on every call (a SECURITY DEFINER function, `auth_find_api_key`); only *unknown* keys are cached, for 5 seconds, to stop guessing from hammering the database.
-- **Rate limit** per key per minute (default 120), headers `X-RateLimit-*`, `429` with `Retry-After`. The counter is **in the API process**. With several API processes each allows the full limit; share the counter in Redis the day we run more than one.
+- **Rate limit** per key per minute (default 120), headers `X-RateLimit-*`, `429` with `Retry-After`. The counter is shared through Redis since M7 (see ADR 0011); without Redis each process counts on its own.
 - **Only approved content.** Every query filters `status = 'published'`. Items taken down, rejected, in review or unpublished never appear.
 - **Shape.** Title, summary (the requested language, falling back to English then Albanian; a moderator's edit beats the machine's), category, link to the original, embed URL, platform thumbnail link, creator credit, place, engagement, sources. Nothing internal.
 - **Caching.** `Cache-Control: public, max-age=300, stale-while-revalidate=300`, `Vary: X-API-Key, Authorization`, so a CDN may keep answers for five minutes per key.
@@ -42,4 +42,4 @@ Channels: **Slack** incoming webhook (host `hooks.slack.com` only; the URL is st
 
 ## Known limits
 
-Single API process (in-process rate limiting), single worker process (in-process router state), no email alerts, no semantic search endpoint, no 2FA, panel screens for the content library and places editing are limited to the review queue and place pickers.
+Single worker process (in-process router state), no email alerts, no semantic search endpoint, no 2FA.

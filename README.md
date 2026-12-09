@@ -15,6 +15,7 @@ Architecture" (4 Dec 2026). Decisions taken while building are in [docs/adr](doc
 | M4 | Pipeline: normalise, dedupe, place linking, AI enrichment | Done (free deterministic enrichment by default; Claude provider built, never called) |
 | M5 | Panel: targets, sources, review queue, dashboard | Done |
 | M6 | Content API, webhooks, alerts, takedowns, deploy scripts | Done (see docs/adr/0010-content-api.md and docs/runbook.md) |
+| M7 | Gaps closed: one end-to-end chain test, Redis-shared rate limit, library and places screens, browser tests | Done (see docs/adr/0011-m7-gaps-closed.md) |
 
 ## Zero spend (current rule)
 
