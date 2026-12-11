@@ -60,18 +60,33 @@ export class EnrichmentError extends Error {
 export const SUMMARY_MAX_CHARS = 280;
 
 const KEYWORDS: Record<Exclude<Category, 'other'>, readonly string[]> = {
-  beach: ['beach', 'plazh', 'plazhi', 'spiaggia', 'strand', 'sea', 'det', 'deti', 'mare', 'meer', 'swim', 'snorkel', 'bay', 'gji', 'riviera', 'island', 'ishull', 'sand', 'coast', 'bregdet'],
-  hiking: ['hike', 'hiking', 'trail', 'trek', 'trekking', 'mountain', 'mountains', 'mal', 'mali', 'malet', 'peak', 'pass', 'lake', 'liqen', 'liqeni', 'waterfall', 'ujevara', 'canyon', 'kanion', 'alps', 'alpet', 'forest', 'pyll', 'nature', 'natyra', 'wandern', 'montagna', 'escursione', 'shteg'],
+  beach: ['beach', 'plazh', 'plazhi', 'spiaggia', 'strand', 'sea', 'det', 'deti', 'mare', 'meer', 'swim', 'snorkel', 'bay', 'gji', 'riviera', 'island', 'ishull', 'sand', 'coast', 'bregdet', 'plazhe', 'plazhin', 'plazhit', 'bregu', 'bregun', 'bregdeti', 'bregdetit', 'ishulli', 'gjiri'],
+  hiking: ['hike', 'hiking', 'trail', 'trek', 'trekking', 'mountain', 'mountains', 'mal', 'mali', 'malet', 'peak', 'pass', 'lake', 'liqen', 'liqeni', 'waterfall', 'ujevara', 'canyon', 'kanion', 'alps', 'alpet', 'forest', 'pyll', 'nature', 'natyra', 'wandern', 'montagna', 'escursione', 'shteg', 'malit', 'maleve', 'liqenit', 'lumi', 'lumit', 'lumin', 'shpella', 'shpelle', 'parku', 'park', 'natyror', 'natyrore', 'kanioni', 'ujevare'],
   food: ['food', 'ushqim', 'restaurant', 'restaurants', 'restorant', 'cuisine', 'kuzhina', 'byrek', 'seafood', 'fish', 'wine', 'vere', 'raki', 'taste', 'eat', 'dinner', 'breakfast', 'cafe', 'kafe', 'cibo', 'essen', 'ristorante'],
   nightlife: ['nightlife', 'club', 'bar', 'party', 'dj', 'cocktail', 'beachclub', 'night', 'nate', 'pub'],
-  history: ['castle', 'kala', 'kalaja', 'museum', 'muze', 'muzeu', 'unesco', 'history', 'histori', 'ancient', 'church', 'kisha', 'mosque', 'xhami', 'ruins', 'heritage', 'ottoman', 'archaeological', 'arkeologjik', 'amphitheatre', 'bazaar', 'pazar', 'old town', 'storia', 'geschichte'],
+  history: ['castle', 'kala', 'kalaja', 'museum', 'muze', 'muzeu', 'unesco', 'history', 'histori', 'ancient', 'church', 'kisha', 'mosque', 'xhami', 'ruins', 'heritage', 'ottoman', 'archaeological', 'arkeologjik', 'amphitheatre', 'bazaar', 'pazar', 'old town', 'storia', 'geschichte', 'kishe', 'xhamia', 'manastir', 'manastiri', 'kulla', 'kulle', 'keshtjella', 'keshtjelle', 'monument', 'monumente', 'monumentet', 'historik', 'historike', 'arkeologjike', 'trashegimi', 'trashegimise', 'mesjetar', 'mesjetare', 'osman', 'osmane', 'bizantin', 'bizantine'],
   hotel: ['hotel', 'hotels', 'hostel', 'resort', 'apartment', 'apartament', 'villa', 'airbnb', 'guesthouse', 'bujtina', 'camping', 'kamping', 'room', 'dhoma', 'stay', 'albergo'],
   event: ['festival', 'festivali', 'concert', 'koncert', 'event', 'eveniment', 'carnival', 'karnaval', 'fair', 'panair', 'marathon', 'maratona'],
 };
 const POSITIVE = ['beautiful', 'amazing', 'best', 'stunning', 'love', 'loved', 'great', 'perfect', 'paradise', 'wonderful', 'incredible', 'recommend', 'bukur', 'mrekullueshme', 'fantastik', 'bellissimo', 'bellissima', 'stupendo', 'wunderschon', 'toll', 'gem', 'breathtaking', 'crystal', 'delicious', 'friendly'];
 const NEGATIVE = ['dirty', 'crowded', 'expensive', 'bad', 'worst', 'avoid', 'scam', 'terrible', 'disappointing', 'disappointed', 'trash', 'rude', 'overpriced', 'keq', 'pis', 'shtrenjte', 'sporco', 'caro', 'schmutzig', 'teuer', 'dangerous', 'noisy', 'garbage'];
-const ALBANIA = ['albania', 'shqiperi', 'shqiperia', 'albanien', 'albanie', 'albanian', 'shqiptare', 'tirana', 'tirane', 'sarande', 'saranda', 'ksamil', 'vlore', 'vlora', 'durres', 'berat', 'gjirokaster', 'gjirokastra', 'shkoder', 'theth', 'himare', 'himara', 'dhermi', 'valbone', 'korce', 'butrint', 'kruje', 'pogradec'];
-const TRAVEL = ['travel', 'trip', 'visit', 'tourist', 'tourism', 'holiday', 'vacation', 'turizem', 'pushime', 'udhetim', 'viaggio', 'vacanza', 'urlaub', 'reise', 'guide', 'explore', 'destination'];
+const ALBANIA = ['albania', 'shqiperi', 'shqiperia', 'shqiperise', 'shqiperine', 'shqiptar', 'shqiptaret', 'albanien', 'albanie', 'albanian', 'shqiptare', 'tirana', 'tirane', 'sarande', 'saranda', 'ksamil', 'vlore', 'vlora', 'durres', 'berat', 'gjirokaster', 'gjirokastra', 'shkoder', 'theth', 'himare', 'himara', 'dhermi', 'valbone', 'korce', 'butrint', 'kruje', 'pogradec'];
+// Albanian nouns change their ending with case and number ("turizëm", "turizmi", "turizmit"),
+// and words are matched whole, so the common forms are listed.
+const TRAVEL = ['travel', 'trip', 'visit', 'tourist', 'tourists', 'tourism', 'holiday', 'vacation', 'turizem', 'turizmi', 'turizmit', 'turizmin', 'turist', 'turiste', 'turistet', 'turisteve', 'turistik', 'turistike', 'vizitor', 'vizitore', 'vizitoret', 'vizitoreve', 'destinacion', 'destinacione', 'destinacioni', 'destinacionet', 'destinacioneve', 'pushime', 'pushimet', 'udhetim', 'udhetime', 'viaggio', 'vacanza', 'urlaub', 'reise', 'guide', 'explore', 'destination', 'destinations'];
+function albanianSite(url: string): boolean {
+  try {
+    return new URL(url).hostname.toLowerCase().endsWith('.al');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * An organisation's own paperwork, which its news feed carries next to its articles: job
+ * vacancies, who was hired, tenders. It names Albania and tourism and is of no use to a visitor.
+ */
+const NOTICES = ['vend te lire pune', 'njoftim fituesi', 'njoftim per mbyllje procedure', 'procedure prokurimi', 'ftese per oferte', 'job vacancy', 'vacancy announcement', 'call for tenders', 'procurement notice'];
 
 /**
  * Deterministic stand-in for the AI step: keyword rules, no model, no network. The
@@ -102,9 +117,11 @@ export class FakeEnrichmentProvider implements EnrichmentProvider {
     const negative = count(NEGATIVE);
     const sentiment = positive + negative === 0 ? 0 : Math.round(((positive - negative) / (positive + negative)) * 100) / 100;
 
-    const aboutAlbania = count(ALBANIA) > 0 || Boolean(input.placeName);
+    // A page on an Albanian site (.al) describing a beach or a church is about Albania
+    // even when it never says the country's name.
+    const aboutAlbania = count(ALBANIA) > 0 || Boolean(input.placeName) || (input.source === 'web' && albanianSite(input.url));
     const aboutTravel = top.hits > 0 || count(TRAVEL) > 0;
-    const relevant = aboutAlbania && aboutTravel;
+    const relevant = aboutAlbania && aboutTravel && count(NOTICES) === 0;
 
     // Useful to a tourist: says something (length), about a known place, on topic.
     const length = Math.min(1, words.length / 60);
@@ -114,8 +131,13 @@ export class FakeEnrichmentProvider implements EnrichmentProvider {
     const title = input.title?.trim() ?? '';
     // (A web page repeats it twice: the page title, then the article's own heading.)
     let body = input.text.trimStart();
-    while (title && body.startsWith(title)) body = body.slice(title.length).trimStart();
-    const lead = title && !/[.!?…]$/.test(title) ? `${title}.` : title;
+    // Only a title standing on its own line is a repeat. "Berat Castle stands above..."
+    // is the article's first sentence: cutting the title off it leaves half a sentence.
+    while (title && body.startsWith(title) && /^[ \t]*(\n|$)/.test(body.slice(title.length))) body = body.slice(title.length).trimStart();
+    // "Old Church (Laç)" as a title, "Old Church stands..." as the first words.
+    const bareTitle = title.replace(/\s*\([^)]*\)\s*$/, '');
+    const opensWithTitle = Boolean(bareTitle) && body.startsWith(bareTitle);
+    const lead = opensWithTitle ? '' : title && !/[.!?…]$/.test(title) ? `${title}.` : title;
     const summary = excerpt([lead, body].filter(Boolean).join(' ').replace(/#[\p{L}\p{N}_]+/gu, '').replace(/\s+/g, ' '), SUMMARY_MAX_CHARS);
     const summaries = Object.fromEntries(SUMMARY_LANGUAGES.map((l) => [l, summary])) as Record<SummaryLanguage, string>;
 

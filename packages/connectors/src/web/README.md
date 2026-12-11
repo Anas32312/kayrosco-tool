@@ -13,11 +13,13 @@ Both need `CRAWLER_USER_AGENT`. Without it neither is registered.
 
 ## What a run does
 
-1. The watch target's value is the site's URL (or the URL of its feed). Find articles
-   from the RSS or Atom feed the page advertises with `<link rel="alternate">` or,
-   failing that, from the sitemaps named in robots.txt and `/sitemap.xml` (one level of
-   sitemap index is followed). Only links on the same site are kept. Feed paths are not
-   guessed.
+1. The watch target's value is the site's URL, the URL of its feed, or the URL of one of
+   its sitemaps (to follow one section, such as its place pages). Find articles from the
+   RSS or Atom feed the page advertises with `<link rel="alternate">` or, failing that,
+   from the sitemaps named in robots.txt and `/sitemap.xml` (one level of sitemap index
+   is followed). Only links on the same site are kept. Feed paths are not guessed. From a
+   sitemap, the home page and section index pages (pages with other listed pages beneath
+   them) are left out: they are lists of links, not articles.
 2. Keep entries dated after the cursor, newest first, up to `maxItems`. Entries with no
    date are taken on the first run only.
 3. Fetch each article and yield `{ url, title, html, truncated, discoveredVia, fetchedWith, fetchedAt }`.
@@ -53,12 +55,16 @@ page loads, which is how an ordinary browser visit behaves.
 
 The retention rule is `summary_and_link`: our own summary and the link, not a full copy.
 The connector does yield the page HTML, because the pipeline needs it to write the
-summary. From M4 the pipeline must keep the raw page only as long as processing needs it
-and publish only the summary, title and link. This is recorded as open in ADR 0006.
+summary. The pipeline deletes the fetched page once the summary is written, and at once
+when the page becomes no item of its own (a copy, a page fetched again), and publishes
+only the summary, title and link.
 
-## Not checked against a live site
+## Checked against a live site
 
-The contract tests use made-up sites served by a fake HTTP client. `web.playwright` is
-tested with a fake renderer; the real Chromium renderer in `apps/worker/src/browser.ts`
-has not been run, because the browser binaries are not installed
-(`npx playwright install chromium`).
+`web.http` was run against a real site on 2026-12-11 (feed, sitemap, incremental run);
+what that showed and changed is in `docs/adr/0014-first-real-data.md`. The contract tests
+still use made-up sites served by a fake HTTP client.
+
+`web.playwright` is tested with a fake renderer; the real Chromium renderer in
+`apps/worker/src/browser.ts` has not been run, because the browser binaries are not
+installed (`npx playwright install chromium`).

@@ -44,7 +44,10 @@ export async function processIngestJob(deps: IngestDeps, job: IngestPayload): Pr
   if (payload === undefined) return { status: 'skipped', reason: 'raw_missing' };
 
   const normalised = normalise(job.source, payload);
-  if (!normalised.ok) return { status: 'skipped', reason: normalised.reason };
+  if (!normalised.ok) {
+    if (job.retention === 'summary_and_link') await deps.raw.delete(job.rawKey);
+    return { status: 'skipped', reason: normalised.reason };
+  }
   const item = normalised.item;
   const now = new Date(deps.now());
   const hash = simhash(item.fullText);
@@ -116,7 +119,9 @@ export async function processIngestJob(deps: IngestDeps, job: IngestPayload): Pr
         title: item.title ?? null,
         text: item.text ?? null,
         language: item.language ?? null,
-        publishedAt: item.publishedAt ?? null,
+        // A feed dates each entry by when it was published. A sitemap's date is when the
+        // page last changed, which is not the same thing, so it is not used.
+        publishedAt: item.publishedAt ?? (job.publishedAt && item.metadata?.discoveredVia === 'feed' ? new Date(job.publishedAt) : null),
         authorId: authorId ?? null,
         placeId: link?.placeId ?? null,
         placeConfidence: link?.confidence ?? null,
@@ -145,6 +150,17 @@ export async function processIngestJob(deps: IngestDeps, job: IngestPayload): Pr
   });
 
   if (outcome.status === 'created') await deps.queue.enqueueEnrich({ tenantId: job.tenantId, contentItemId: outcome.contentItemId });
+  else if (job.retention === 'summary_and_link') {
+    // "Summary and link, not a full copy": a fetched page that became no item of its own
+    // is not kept. The one exception is a page fetched again while its item still waits
+    // for its summary: both share one stored copy, which enrichment deletes when done.
+    let stillNeeded = false;
+    if (outcome.status === 'duplicate') {
+      const [existing] = await withTenant(deps.db, job.tenantId, (tx) => tx.select({ rawKey: contentItems.rawKey }).from(contentItems).where(eq(contentItems.id, outcome.contentItemId)));
+      stillNeeded = existing?.rawKey === job.rawKey;
+    }
+    if (!stillNeeded) await deps.raw.delete(job.rawKey);
+  }
   return outcome;
 }
 

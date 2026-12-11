@@ -11,6 +11,7 @@ import {
   parseFeed,
   parseSitemap,
   visibleTextLength,
+  withoutListings,
   type CollectionJob,
   type Cursor,
   type PageRenderer,
@@ -199,6 +200,12 @@ describe('discovery parsing', () => {
     expect(feedLinks(page, SITE)).toEqual([`${SITE}/a.xml`, `${SITE}/b.xml`]);
   });
 
+  it('leaves a section\'s index page and the home page out of a sitemap\'s pages', () => {
+    const ref = (path: string) => ({ url: `${SITE}${path}`, via: 'sitemap' as const });
+    const kept = withoutListings([ref('/'), ref('/places/'), ref('/places/berat/'), ref('/places/berat/castle'), ref('/places/theth'), ref('/about')]);
+    expect(kept.map((r) => new URL(r.url).pathname)).toEqual(['/places/berat/castle', '/places/theth', '/about']);
+  });
+
   it('measures visible text, ignoring scripts and markup', () => {
     expect(visibleTextLength(jsShell)).toBe(0);
     expect(visibleTextLength(article('T'))).toBeGreaterThan(200);
@@ -246,6 +253,15 @@ describe('web.http', () => {
     const items = await collect(new WebHttpConnector(fetcher));
     expect(paths(requests)).toContain('/news-sitemap.xml');
     expect(items.map((i) => i.externalId)).toEqual([`${SITE}/ksamil-in-june`, `${SITE}/theth-hike`]);
+    expect((items[0]!.payload as WebPagePayload).discoveredVia).toBe('sitemap');
+  });
+
+  it('a watch target can be one sitemap of a site: only that section is read, the feed is not', async () => {
+    const places = `<?xml version="1.0" encoding="UTF-8"?><urlset><url><loc>${SITE}/theth-hike</loc><lastmod>2026-06-01</lastmod></url><url><loc>https://elsewhere.example.com/x</loc></url></urlset>`;
+    const { fetcher, requests } = setup(blog({ '/places-sitemap.xml': xmlRes(places) }));
+    const items = await collect(new WebHttpConnector(fetcher), { ...job, query: `${SITE}/places-sitemap.xml` });
+    expect(paths(requests)).toEqual(['/robots.txt', '/places-sitemap.xml', '/theth-hike']);
+    expect(items.map((i) => i.externalId)).toEqual([`${SITE}/theth-hike`]);
     expect((items[0]!.payload as WebPagePayload).discoveredVia).toBe('sitemap');
   });
 

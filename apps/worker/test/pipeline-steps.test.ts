@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { EMBEDDING_DIMENSIONS, HashEmbedder, createEmbedder } from '../src/pipeline/embeddings.js';
 import { CATEGORIES, FakeEnrichmentProvider, SUMMARY_MAX_CHARS } from '../src/pipeline/enrichment.js';
 import { WEB_EXCERPT_CHARS, isoDurationSeconds, normalise, webLink } from '../src/pipeline/normalise.js';
-import { MIN_LINK_CONFIDENCE, linkPlace, placeKeys, type PlaceRef } from '../src/pipeline/place-linking.js';
-import { detectLanguage, excerpt, fold, hamming, hashtagsIn, htmlToText, metaContent, simhash } from '../src/pipeline/text.js';
+import { albanianForms, MIN_LINK_CONFIDENCE, linkPlace, placeKeys, type PlaceRef } from '../src/pipeline/place-linking.js';
+import { articleTitle, detectLanguage, excerpt, fold, hamming, hashtagsIn, htmlToText, metaContent, pageLanguage, simhash } from '../src/pipeline/text.js';
 import { tiktokRow, webPage, youtubeVideo } from './samples.js';
 
 describe('text helpers', () => {
@@ -28,6 +28,63 @@ describe('text helpers', () => {
   it('reduces a page to its visible article text', () => {
     const text = htmlToText('<html><head><style>p{}</style><script>var x="<p>no</p>"</script></head><body><nav>Menu</nav><article><h1>Title</h1><p>First &amp; second.</p><p>Third&nbsp;one.</p></article><footer>Foot</footer></body></html>');
     expect(text).toBe('Title\nFirst & second.\nThird one.');
+  });
+
+  // The shape of a real page-builder site seen in the first live run: no <article> or
+  // <main>, the body in a "post-content" widget, then a list of related posts that is
+  // the same on every article, and <html lang="en-US"> on Albanian text.
+  const builderPage = (title: string, body: string) => `<!doctype html><html lang="en-US"><head><title>${title} - Faqja Zyrtare</title>
+<meta property="og:title" content="${title} - Faqja Zyrtare"><meta property="og:site_name" content="Faqja Zyrtare"></head><body>
+<a href="#content">Skip to content</a><div class="menu"><a href="/">Home</a> » ${title}</div>
+<div class="elementor-widget elementor-widget-theme-post-title"><h1>${title}</h1></div>
+<div class="elementor-element elementor-widget elementor-widget-theme-post-content"><div class="elementor-widget-container">${body}</div></div>
+<div class="share">Share Facebook LinkedIn Email X</div>
+<div class="related"><h2>Postime të ngjashme</h2>${Array.from({ length: 10 }, (_, i) => `<div class="card"><span>Lajme</span><a href="/l${i}">Shqipëria forcon bashkëpunimin në turizëm me vendin numër ${i}</a></div>`).join('')}</div>
+</body></html>`;
+  const bodyA = '<p>Plazhi i Ksamilit është një nga më të bukurit në jug të vendit dhe ka katër ishuj të vegjël që arrihen me varkë.</p><p>Uji është shumë i pastër dhe restorantet pranë bregut shërbejnë peshk të freskët për të gjithë vizitorët që vijnë nga Saranda.</p><div><p>Autobusi i fundit për në qytet niset në orën shtatë të mbrëmjes.</p></div>';
+  const bodyB = '<p>Kalaja e Beratit ngrihet mbi lumin Osum dhe është një nga të paktat kala në Evropë ku ende jetojnë familje brenda mureve.</p><p>Muzeu Onufri ruan ikona të shekullit të gjashtëmbëdhjetë, ndërsa lagjja Mangalem njihet për dritaret e shumta të shtëpive të saj.</p>';
+
+  it('takes the article body from a page-builder page, not the menus and related posts around it', () => {
+    const text = htmlToText(builderPage('Ksamili', bodyA));
+    expect(text.startsWith('Plazhi i Ksamilit')).toBe(true);
+    expect(text.endsWith('orën shtatë të mbrëmjes.')).toBe(true);
+    expect(text).not.toMatch(/Skip to content|Facebook|Postime|numër/);
+  });
+
+  it('does not take two different articles of one site for duplicates because of shared page furniture', () => {
+    const a = simhash(htmlToText(builderPage('Ksamili', bodyA)))!;
+    const b = simhash(htmlToText(builderPage('Berati', bodyB)))!;
+    expect(hamming(a, b)).toBeGreaterThan(12);
+  });
+
+  it('falls back to running paragraphs when nothing marks the article', () => {
+    const page = `<html><body><ul>${'<li><a href="/x">Menu entry</a></li>'.repeat(20)}</ul><div><p>${'This is the first real paragraph of the story about the old town. '.repeat(3)}</p><p>Short.</p><p>${'And this is the second paragraph with more to say about the castle. '.repeat(2)}</p></div></body></html>`;
+    const text = htmlToText(page);
+    expect(text).not.toMatch(/Menu entry|Short\./);
+    expect(text.split('\n')).toHaveLength(2);
+  });
+
+  it('keeps the whole element when the article contains nested blocks of the same tag', () => {
+    const text = htmlToText(`<div class="entry-content"><div><p>${'Inner part one of the article text. '.repeat(4)}</p></div><div><p>${'Inner part two of the article text. '.repeat(4)}</p></div></div><div>Outside</div>`);
+    expect(text).toMatch(/part one/);
+    expect(text).toMatch(/part two/);
+    expect(text).not.toMatch(/Outside/);
+  });
+
+  it('believes clear text over the language a page declares, and the declaration when the text is unclear', () => {
+    expect(pageLanguage(htmlToText(builderPage('Ksamili', bodyA)), 'en')).toBe('sq');
+    expect(pageLanguage('Ksamil 2026', 'en')).toBe('en');
+    // French is not one of the four: nothing is clear, so the page's own word stands.
+    expect(pageLanguage('La plage de Ksamil se trouve au sud du pays, près de Saranda. '.repeat(5), 'fr')).toBe('fr');
+    expect(pageLanguage('This is the best beach in the south of Albania and you are going to love it. '.repeat(4), undefined)).toBe('en');
+  });
+
+  it('removes the site name from a page title', () => {
+    expect(articleTitle('Ksamili - Faqja Zyrtare', 'Faqja Zyrtare', undefined)).toBe('Ksamili');
+    expect(articleTitle('Ksamili | Blog', undefined, 'Ksamili')).toBe('Ksamili');
+    expect(articleTitle('Faqja Zyrtare', 'Faqja Zyrtare', undefined)).toBe('Faqja Zyrtare');
+    expect(articleTitle('Berat - a town of windows', 'Blog', undefined)).toBe('Berat - a town of windows');
+    expect(articleTitle(undefined, 'Blog', 'From the feed')).toBe('From the feed');
   });
 
   it('reads meta tags in either attribute order', () => {
@@ -180,7 +237,7 @@ describe('place linking', () => {
   ];
 
   it('builds keys from every name, the slug and aliases, without accents', () => {
-    expect(placeKeys(places[1]!)).toEqual(['sarande', 'saranda']);
+    expect(placeKeys(places[1]!)).toEqual(['sarande', 'saranda', 'sarandes', 'saranden']);
     expect(placeKeys(places[3]!)).toEqual(['syri i kalter', 'blue eye']);
   });
 
@@ -287,10 +344,34 @@ describe('fake enrichment provider', () => {
     expect(separate.summaries.en).toBe('Ksamil! Three days by the sea in Albania.');
   });
 
+  it('a summary keeps the first sentence whole when the article opens with its own title', async () => {
+    const page = await provider.enrich({ source: 'web', url: 'https://x.example.al/a', title: 'Xhamia e Plumbit', text: 'Xhamia e Plumbit\nXhamia e Plumbit u ndërtua në shekullin e tetëmbëdhjetë pranë kalasë.', hashtags: [] });
+    expect(page.summaries.en).toBe('Xhamia e Plumbit u ndërtua në shekullin e tetëmbëdhjetë pranë kalasë.');
+  });
+
+  it('a page on an Albanian site about a church or a beach is on topic without naming the country', async () => {
+    const input = { source: 'web' as const, title: 'Kulla e vjetër', text: 'Kulla është shpallur monument kulture dhe ndodhet pranë lumit, në një fshat me shtëpi guri.', hashtags: [] };
+    expect(await provider.enrich({ ...input, url: 'https://turizmi.example.al/kulla' })).toMatchObject({ relevant: true, category: 'history' });
+    expect((await provider.enrich({ ...input, url: 'https://blog.example.com/kulla' })).relevant).toBe(false);
+  });
+
   it('scores off-topic content low and marks it as not relevant', async () => {
     const spam = await provider.enrich({ source: 'tiktok', url: 'https://x.example', text: 'Buy followers now, link in bio', hashtags: ['fyp'] });
     expect(spam).toMatchObject({ category: 'other', relevant: false });
     expect(spam.quality).toBeLessThan(0.2);
+  });
+
+  // Both from the first live run: Albanian word endings, and a news feed that also
+  // carries the organisation's vacancy notices.
+  it('recognises Albanian travel words in their inflected forms', async () => {
+    const news = await provider.enrich({ source: 'web', url: 'https://x.example', title: 'Promovimi i turizmit', text: 'Shqipëria synon të zgjerojë bashkëpunimin në fushën e turizmit, përmes promovimit të destinacioneve dhe rritjes së numrit të vizitorëve.', hashtags: [] });
+    expect(news.relevant).toBe(true);
+  });
+
+  it('does not take a vacancy notice for travel content, though it names Albania and tourism', async () => {
+    const notice = await provider.enrich({ source: 'web', url: 'https://x.example', title: 'NJOFTIM PËR VEND TË LIRË PUNE', text: 'Specialist në Agjencinë Kombëtare të Turizmit, në zbatim të Kodit të Punës të Republikës së Shqipërisë.', hashtags: [] });
+    expect(notice.relevant).toBe(false);
+    expect(notice.quality).toBeLessThan(0.3);
   });
 });
 
@@ -316,5 +397,30 @@ describe('embeddings', () => {
     expect(createEmbedder({ EMBEDDINGS_PROVIDER: 'hash', EMBEDDINGS_DTYPE: 'q8' })?.model).toBe('hash-bow-1024');
     // Constructing the local embedder loads nothing; the model loads on first use.
     expect(createEmbedder({ EMBEDDINGS_PROVIDER: 'local', EMBEDDINGS_DTYPE: 'q8' })).toMatchObject({ model: 'Xenova/multilingual-e5-large', dimensions: 1024 });
+  });
+});
+
+describe('Albanian place names in running text', () => {
+  const place = (slug: string, sq: string) => ({ id: slug, slug, names: { sq }, type: 'city' });
+  it('knows the endings a name takes', () => {
+    expect(albanianForms('Tiranë')).toEqual(['Tirana', 'Tiranës', 'Tiranën']);
+    expect(albanianForms('Shkodër')).toEqual(['Shkodra', 'Shkodrës', 'Shkodrën']);
+    expect(albanianForms('Berat')).toEqual(['Berati', 'Beratit', 'Beratin']);
+    expect(albanianForms('Burrel')).toEqual(['Burreli', 'Burrelit', 'Burrelin']);
+    expect(albanianForms('Syri i Kaltër')).toEqual([]);
+  });
+
+  it('links a text that names the place only in an inflected form', () => {
+    const places = [place('shkoder', 'Shkodër'), place('berat', 'Berat'), place('tirana', 'Tiranë')];
+    expect(linkPlace({ title: 'Ishulli', text: 'Ishulli ndodhet aty ku lumi buron nga Liqeni i Shkodrës.', hashtags: [] }, places)).toMatchObject({ placeId: 'shkoder', method: 'text' });
+    expect(linkPlace({ title: 'Kalaja e Beratit', text: 'Një kala mbi lumë.', hashtags: [] }, places)).toMatchObject({ placeId: 'berat', method: 'title' });
+    expect(linkPlace({ title: 'Mali', text: 'Një mal larg qyteteve.', hashtags: [] }, places)).toBeUndefined();
+  });
+
+  it('a place named once, in passing, deep in a long article is not what the article is about', () => {
+    const places = [place('durres', 'Durrës'), place('shkoder', 'Shkodër')];
+    const filler = 'Kalaja ka mure të larta dhe kulla të shumta, të ndërtuara në periudha të ndryshme. '.repeat(6);
+    expect(linkPlace({ title: 'Kalaja e vjetër', text: `${filler}Rruga e lashtë niste nga Durrësi.`, hashtags: [] }, places)).toBeUndefined();
+    expect(linkPlace({ title: 'Kalaja e vjetër', text: `${filler}Rruga niste nga Durrësi. ${filler}Sot autobusët nisen nga Durrësi çdo orë.`, hashtags: [] }, places)).toMatchObject({ placeId: 'durres' });
   });
 });

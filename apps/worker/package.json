@@ -11,6 +11,7 @@
     "test": "vitest run",
     "start": "node dist/main.js",
     "live:collect": "tsx scripts/live-collect.ts",
+    "live:web": "tsx scripts/live-web.ts",
     "demo:content": "tsx scripts/demo-content.ts"
   },
   "dependencies": {

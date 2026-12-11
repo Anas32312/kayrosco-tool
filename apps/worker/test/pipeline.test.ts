@@ -192,6 +192,35 @@ describe.skipIf(!dbTestsEnabled())('pipeline', () => {
     expect(enrichment!.summaries!.en!.length).toBeLessThanOrEqual(281);
   });
 
+  it('a fetched page that becomes no item of its own is not kept: a copy on another address, a page fetched again', async () => {
+    const w = world();
+    const url = 'https://blog.example.al/ksamil-guide-kept-once';
+    const copyUrl = 'https://blog.example.al/amp/ksamil-guide-kept-once';
+    const key = rawKey({ tenantId: tenant.id, source: 'web', externalId: url });
+    const copyKey = rawKey({ tenantId: tenant.id, source: 'web', externalId: copyUrl });
+    const page = (address: string) => webPage(address, { title: 'Two quiet days in Ksamil in June' });
+    expect(await w.ingest('web', url, page(url))).toMatchObject({ status: 'created' });
+
+    // The same article under a second address: attached to the first, its page deleted.
+    expect(await w.ingest('web', copyUrl, page(copyUrl))).toMatchObject({ status: 'near_duplicate' });
+    expect(w.raw.objects.has(copyKey)).toBe(false);
+
+    // Fetched again before its summary is written: the one stored copy is still needed.
+    expect(await w.ingest('web', url, page(url))).toMatchObject({ status: 'duplicate' });
+    expect(w.raw.objects.has(key)).toBe(true);
+    await w.drain();
+    expect(w.raw.objects.has(key)).toBe(false);
+
+    // Fetched again afterwards: nothing waits for it, so it goes at once.
+    expect(await w.ingest('web', url, page(url))).toMatchObject({ status: 'duplicate' });
+    expect(w.raw.objects.has(key)).toBe(false);
+
+    // A page that cannot be read at all is not kept either.
+    const badKey = rawKey({ tenantId: tenant.id, source: 'web', externalId: 'https://blog.example.al/broken' });
+    expect(await w.ingest('web', 'https://blog.example.al/broken', { url: 'https://blog.example.al/broken' })).toMatchObject({ status: 'skipped' });
+    expect(w.raw.objects.has(badKey)).toBe(false);
+  });
+
   it('a blocked author is never stored again', async () => {
     const w = world();
     await fx.admin.db.insert(authors).values({ tenantId: tenant.id, source: 'youtube', handle: 'UCchannel1', blocked: true });

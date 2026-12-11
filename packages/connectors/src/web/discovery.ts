@@ -127,6 +127,35 @@ const siteOf = (hostname: string) => hostname.toLowerCase().replace(/^www\./, ''
 const MAX_CHILD_SITEMAPS = 3;
 
 /**
+ * A sitemap lists a section's own index page ("/places/") next to the pages under it
+ * ("/places/berat/"). The index is a list of links, not an article: leave it out. The
+ * home page goes the same way.
+ */
+export function withoutListings(refs: ArticleRef[]): ArticleRef[] {
+  const folder = (url: string) => {
+    try {
+      const u = new URL(url);
+      return `${u.origin}${u.pathname.replace(/\/?$/, '/')}`;
+    } catch {
+      return undefined;
+    }
+  };
+  const folders = refs.map((r) => folder(r.url));
+  // Every folder that has another listed page somewhere beneath it.
+  const parents = new Set<string>();
+  for (const own of folders) {
+    if (!own) continue;
+    const u = new URL(own);
+    const parts = u.pathname.split('/').filter(Boolean);
+    for (let depth = 0; depth < parts.length; depth++) parents.add(`${u.origin}/${parts.slice(0, depth).map((part) => `${part}/`).join('')}`);
+  }
+  return refs.filter((_, i) => folders[i] !== undefined && !parents.has(folders[i]!) && new URL(folders[i]!).pathname !== '/');
+}
+
+/** An XML document, as opposed to an HTML page that the XML parser would also accept. */
+const looksLikeXml = (body: string) => /^\s*(<\?xml|<urlset|<sitemapindex)/i.test(body);
+
+/**
  * Articles of one site: its feed if it has one, else its sitemap. Only links on the
  * site itself are returned. Throws `forbidden` when robots.txt closes the site to us.
  */
@@ -146,6 +175,21 @@ export async function discoverArticles(fetcher: PoliteFetcher, siteUrl: string, 
   const direct = parseFeed(start.body, start.url);
   if (direct) return sameSite(direct);
 
+  /** The pages of a sitemap, and of the first few sitemaps it lists when it is an index. */
+  const pagesOf = async (doc: SitemapDoc): Promise<ArticleRef[]> => {
+    const pages = [...doc.pages];
+    for (const child of doc.children.slice(0, MAX_CHILD_SITEMAPS)) {
+      const childDoc = parseSitemap((await fetcher.get(child, signal)).body);
+      if (childDoc) pages.push(...childDoc.pages);
+    }
+    return pages;
+  };
+
+  // Or a sitemap: the way to follow one section of a site (its destination pages, say)
+  // when the site's feed only carries its news.
+  const directMap = looksLikeXml(start.body) ? parseSitemap(start.body) : undefined;
+  if (directMap) return withoutListings(sameSite(await pagesOf(directMap)));
+
   for (const feedUrl of feedLinks(start.body, start.url).slice(0, 2)) {
     try {
       const feed = parseFeed((await fetcher.get(feedUrl, signal)).body, feedUrl);
@@ -161,12 +205,8 @@ export async function discoverArticles(fetcher: PoliteFetcher, siteUrl: string, 
     try {
       const doc = parseSitemap((await fetcher.get(sitemapUrl, signal)).body);
       if (!doc) continue;
-      const pages = [...doc.pages];
-      for (const child of doc.children.slice(0, MAX_CHILD_SITEMAPS)) {
-        const childDoc = parseSitemap((await fetcher.get(child, signal)).body);
-        if (childDoc) pages.push(...childDoc.pages);
-      }
-      if (pages.length) return sameSite(pages);
+      const pages = await pagesOf(doc);
+      if (pages.length) return withoutListings(sameSite(pages));
     } catch (err) {
       if (err instanceof ConnectorError && err.kind === 'aborted') throw err;
     }

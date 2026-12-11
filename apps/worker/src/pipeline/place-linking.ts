@@ -33,13 +33,51 @@ const MIN_KEY_LENGTH = 4;
 const WEIGHT = { hashtag: 0.85, title: 0.75, text: 0.55, target: 0.5 } as const;
 const BROAD_TYPES = new Set(['city', 'region', 'country', 'county']);
 
+/**
+ * The forms an Albanian place name takes in a sentence. Albanian marks "the" and "of"
+ * on the end of the noun: Tiranë, Tirana (the), Tiranës (of), Tiranën; Berat, Berati,
+ * Beratit, Beratin; Shkodër, Shkodra, Shkodrës. Without these a text that says
+ * "Liqeni i Shkodrës" (the Lake of Shkodër) never names Shkodër. One-word names only.
+ */
+export function albanianForms(name: string): string[] {
+  const word = name.trim();
+  if (!word || /\s/.test(word)) return [];
+  const lower = word.toLowerCase();
+  if (lower.endsWith('ër')) {
+    const stem = word.slice(0, -2);
+    return [`${stem}ra`, `${stem}rës`, `${stem}rën`];
+  }
+  if (lower.endsWith('ë')) {
+    const stem = word.slice(0, -1);
+    return [`${stem}a`, `${stem}ës`, `${stem}ën`];
+  }
+  if (/[kgh]$/.test(lower)) return [`${word}u`, `${word}ut`, `${word}un`];
+  if (/[bcçdfjlmnpqrstvxz]$/.test(lower)) return [`${word}i`, `${word}it`, `${word}in`];
+  return [];
+}
+
 /** Every way a place may be written, folded: names in all languages, slug, aliases. */
 export function placeKeys(place: PlaceRef): string[] {
-  const raw = [...Object.values(place.names), place.slug.replace(/-/g, ' '), ...(place.aliases ?? [])];
+  const raw = [...Object.values(place.names), place.slug.replace(/-/g, ' '), ...(place.aliases ?? []), ...(place.names.sq ? albanianForms(place.names.sq) : [])];
   return [...new Set(raw.map(fold).filter((k) => k.replace(/ /g, '').length >= MIN_KEY_LENGTH))];
 }
 
 const containsPhrase = (haystack: string, phrase: string) => ` ${haystack} `.includes(` ${phrase} `);
+
+/** Where a text has said what it is about. */
+const LEAD_CHARS = 300;
+
+/**
+ * A long article names many places in passing ("on the old road from Durrës"). The text
+ * counts as evidence for a place when it names it early or more than once.
+ */
+function aboutInText(text: string, key: string): boolean {
+  const padded = ` ${text} `;
+  const needle = ` ${key} `;
+  const first = padded.indexOf(needle);
+  if (first < 0) return false;
+  return first < LEAD_CHARS || padded.indexOf(needle, first + needle.length - 1) >= 0;
+}
 
 export function linkPlace(input: LinkInput, places: readonly PlaceRef[], targetPlaceId?: string | null): PlaceLink | undefined {
   const title = fold(input.title ?? '');
@@ -52,7 +90,7 @@ export function linkPlace(input: LinkInput, places: readonly PlaceRef[], targetP
     const found: (keyof typeof WEIGHT)[] = [];
     if (keys.some((k) => tags.has(k.replace(/ /g, '')))) found.push('hashtag');
     if (title && keys.some((k) => containsPhrase(title, k))) found.push('title');
-    if (text && keys.some((k) => containsPhrase(text, k))) found.push('text');
+    if (text && keys.some((k) => aboutInText(text, k))) found.push('text');
     if (place.id === targetPlaceId) found.push('target');
     if (found.length === 0) continue;
 

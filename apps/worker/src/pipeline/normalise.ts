@@ -5,7 +5,7 @@
  * Media is never copied: only links to the platform's own player and thumbnail are kept.
  */
 import type { ContentType, Source } from '@hub/core';
-import { detectLanguage, excerpt, fold, hashtagsIn, htmlToText, metaContent, decodeEntities } from './text.js';
+import { articleTitle, decodeEntities, detectLanguage, excerpt, fold, hashtagsIn, htmlToText, metaContent, pageLanguage } from './text.js';
 
 export interface NormalisedAuthor {
   handle: string;
@@ -173,12 +173,14 @@ function web(payload: unknown): NormaliseResult {
     return { ok: false, reason: 'malformed' };
   }
   const htmlTitle = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1];
-  const title = metaContent(html, 'og:title') ?? str(payload.title) ?? (htmlTitle ? decodeEntities(htmlTitle).replace(/\s+/g, ' ').trim() : undefined);
+  const siteName = metaContent(html, 'og:site_name');
+  // The feed's title is the article's own; page titles usually carry the site's name too.
+  const feedTitle = str(payload.title) ? decodeEntities(str(payload.title)!) : undefined;
+  const title = articleTitle(metaContent(html, 'og:title') ?? (htmlTitle ? decodeEntities(htmlTitle) : undefined), siteName, feedTitle);
   const body = htmlToText(html);
   const description = metaContent(html, 'og:description') ?? metaContent(html, 'description');
   const fullText = [title, body].filter(Boolean).join('\n');
   const lang = /<html[^>]*\slang=["']?([a-zA-Z]{2})/i.exec(html)?.[1]?.toLowerCase();
-  const siteName = metaContent(html, 'og:site_name');
 
   return {
     ok: true,
@@ -190,13 +192,14 @@ function web(payload: unknown): NormaliseResult {
       title,
       text: excerpt(description ?? body, WEB_EXCERPT_CHARS) || undefined,
       fullText,
-      language: lang ?? detectLanguage(fullText),
-      publishedAt: date(metaContent(html, 'article:published_time')),
+      language: pageLanguage(fullText, lang),
+      // The page's own word first; many pages that are not blog posts only say it in their structured data.
+      publishedAt: date(metaContent(html, 'article:published_time')) ?? date(/"datePublished"\s*:\s*"([^"]+)"/.exec(html)?.[1]),
       author: defined({ handle: host, displayName: siteName, profileUrl: `https://${host}/` }),
       hashtags: hashtagsIn(body).slice(0, 30),
       // A link to the site's own image. Shown from there or not at all.
       thumbnailUrl: webLink(metaContent(html, 'og:image'), url),
-      metadata: defined({ site: host, truncated: payload.truncated === true ? true : undefined, fetchedWith: str(payload.fetchedWith) }),
+      metadata: defined({ site: host, truncated: payload.truncated === true ? true : undefined, fetchedWith: str(payload.fetchedWith), discoveredVia: str(payload.discoveredVia) }),
     }),
   };
 }

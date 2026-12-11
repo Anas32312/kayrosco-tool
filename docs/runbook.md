@@ -29,6 +29,16 @@ Panel → Integrations → API keys → Create. Copy the key (shown once). `curl
 
 Team → Sign-in security → choose "Owners and admins" or "Everyone" → Save rule. You must have two-factor on yourself first. Users it applies to are taken to their Account page at their next click and reach nothing else until it is set up. To lift it, choose "Nobody".
 
+## Follow a website
+
+1. Check that the site allows it: its `robots.txt`, and its terms of use if it has any. A site that forbids automated reading is not added, whatever robots.txt says.
+2. `CRAWLER_USER_AGENT` in `.env` must name the crawler and a contact, for example `AlbaniaContentHubBot/1.0 (+https://your-site/bot)`. Without it the web connectors stay off.
+3. See what a run would read, without fetching any article: `pnpm --filter @hub/worker live:web -- https://site.example/ --list`. Given a sitemap index it lists the site's sitemaps.
+4. In the panel add a watch target of kind "site". The address is the site's home page (its feed is used: the news), or one sitemap (one section: its places, its events).
+5. Try it by hand first: `pnpm --filter @hub/worker live:web -- <address> 10` fetches 10 pages through the whole pipeline and prints every request and what was stored. At most 6 requests a minute go to one site.
+
+What is kept is our summary, the title, a link to the site's image and the link to the page. The fetched page is deleted once summarised.
+
 ## More collection capacity
 
 `docker compose up -d --scale worker=3` runs three workers. They share quota, call pacing and circuit state through Redis, so the free YouTube quota and the per-site crawl rate hold for all of them together. Each worker needs about 0.5 GB more memory for the embedding model.

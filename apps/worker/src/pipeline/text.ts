@@ -61,11 +61,35 @@ export function hamming(a: string, b: string): number {
 }
 
 const STOPWORDS: Record<string, readonly string[]> = {
-  sq: ['dhe', 'ne', 'te', 'per', 'nga', 'me', 'nje', 'eshte', 'qe', 'ky', 'kjo', 'por', 'jane', 'shume', 'si', 'ka', 'do', 'nuk', 'edhe', 'mund', 'tek', 'pas'],
+  sq: ['dhe', 'ne', 'te', 'per', 'nga', 'me', 'nje', 'eshte', 'qe', 'ky', 'kjo', 'por', 'jane', 'shume', 'si', 'ka', 'do', 'nuk', 'edhe', 'mund', 'tek', 'pas', 'e', 'i', 'se', 'u', 'po', 'duke', 'ose', 'mes', 'tyre', 'saj', 'kete', 'gjate', 'sipas', 'ku'],
   en: ['the', 'and', 'of', 'to', 'in', 'is', 'for', 'with', 'this', 'that', 'on', 'are', 'you', 'it', 'from', 'was', 'at', 'our', 'we', 'best', 'most'],
   it: ['il', 'la', 'di', 'che', 'e', 'un', 'una', 'per', 'con', 'del', 'della', 'sono', 'le', 'gli', 'questo', 'piu', 'nel', 'alla', 'molto', 'anche', 'non'],
   de: ['der', 'die', 'das', 'und', 'ist', 'ein', 'eine', 'mit', 'fur', 'von', 'auf', 'nicht', 'den', 'zu', 'im', 'wir', 'sich', 'auch', 'sehr', 'bei', 'sind'],
 };
+
+/**
+ * The language of a page: what its words say when they say it clearly, otherwise what
+ * the page declares (`<html lang>`), otherwise the rough guess. Real sites often declare
+ * the wrong language (an Albanian site left on its theme's "en-US"), so a clear reading
+ * of the text wins over the declaration.
+ */
+export function pageLanguage(text: string, declared: string | undefined): string | undefined {
+  const words = tokens(text);
+  const guess = detectLanguage(text);
+  if (guess && words.length >= 40) {
+    // Only words that belong to one language's list count here: "e" and "per" are
+    // everyday words in both Albanian and Italian and say nothing about which it is.
+    const own = (language: string) => {
+      const set = new Set(STOPWORDS[language]!.filter((w) => !Object.entries(STOPWORDS).some(([other, stop]) => other !== language && stop.includes(w))));
+      return words.reduce((n, w) => n + (set.has(w) ? 1 : 0), 0);
+    };
+    const hits = own(guess);
+    const others = Object.keys(STOPWORDS).filter((language) => language !== guess).map(own);
+    // Clear: one word in eight is a common word of this language, and no other comes close.
+    if (hits / words.length >= 0.12 && hits >= 2 * Math.max(...others)) return guess;
+  }
+  return declared ?? guess;
+}
 
 /** A rough guess among sq, en, it, de from common words. Undefined when unclear. */
 export function detectLanguage(text: string): string | undefined {
@@ -96,21 +120,97 @@ export function decodeEntities(text: string): string {
   });
 }
 
-/** Visible text of an HTML page: scripts, styles, navigation and markup removed. */
-export function htmlToText(html: string): string {
-  const article = /<article[\s>][\s\S]*?<\/article>/i.exec(html)?.[0] ?? /<main[\s>][\s\S]*?<\/main>/i.exec(html)?.[0] ?? html;
+/** Markup to plain text: tags out, block ends to line breaks, entities decoded. */
+function plain(markup: string): string {
   return decodeEntities(
-    article
-      .replace(/<(script|style|noscript|template|svg|nav|header|footer|aside|form|iframe)[\s>][\s\S]*?<\/\1>/gi, ' ')
-      .replace(/<!--[\s\S]*?-->/g, ' ')
+    markup
       .replace(/<\/(p|div|h[1-6]|li|br|tr|section|article)>/gi, '\n')
       .replace(/<br\s*\/?>/gi, '\n')
       .replace(/<[^>]+>/g, ' '),
   )
-    .replace(/[ \t\r\f\v]+/g, ' ')
+    .replace(/[ \t\r\f\v\u00a0]+/g, ' ')
     .replace(/ ?\n ?/g, '\n')
     .replace(/\n{2,}/g, '\n')
     .trim();
+}
+
+/** The element whose opening tag starts at `start`, through its matching closing tag. */
+function elementAt(html: string, start: number): string | undefined {
+  const name = /^<([a-z][a-z0-9]*)/i.exec(html.slice(start, start + 40))?.[1];
+  if (!name) return undefined;
+  const tag = new RegExp(`<(/?)${name}(?=[\\s>/])[^>]*>`, 'gi');
+  tag.lastIndex = start;
+  let depth = 0;
+  for (let m = tag.exec(html); m; m = tag.exec(html)) {
+    if (m[1]) {
+      if (--depth === 0) return html.slice(start, tag.lastIndex);
+    } else if (!m[0].endsWith('/>')) depth++;
+  }
+  return undefined;
+}
+
+/**
+ * Where sites put the article itself, most precise first. Class names are those of the
+ * common publishing systems (WordPress themes, Elementor, Blogger, Ghost, Drupal).
+ */
+const CONTENT_MARKERS: readonly RegExp[] = [
+  /<[a-z][a-z0-9]*\b[^>]*\bitemprop=["']articleBody["'][^>]*>/gi,
+  /<[a-z][a-z0-9]*\b[^>]*\bclass=["'][^"']*\b(?:entry-content|post-content|article-content|article-body|article__body|post-body|theme-post-content|td-post-content|field--name-body)\b[^"']*["'][^>]*>/gi,
+  /<article(?=[\s>])[^>]*>/gi,
+  /<main(?=[\s>])[^>]*>/gi,
+  /<[a-z][a-z0-9]*\b[^>]*\brole=["']main["'][^>]*>/gi,
+];
+
+/** Below this a marked element is a teaser or an empty shell, not the article. */
+const MIN_ARTICLE_CHARS = 200;
+/** Lines of running text, as opposed to menu entries and link lists. */
+const MIN_PARAGRAPH_CHARS = 60;
+
+/**
+ * Visible text of an HTML page's article: scripts, styles, navigation and markup removed.
+ *
+ * A page is mostly not article: menus, share buttons, "related posts". Text taken from
+ * the whole page makes two different articles of one site look alike, so the article is
+ * looked for in this order: an element marked as the article body; failing that, the
+ * page's paragraphs of running text; failing that, everything visible.
+ */
+export function htmlToText(html: string): string {
+  const clean = html
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<(script|style|noscript|template|svg|nav|header|footer|aside|form|iframe|button|select)[\s>][\s\S]*?<\/\1>/gi, ' ');
+
+  let longest = '';
+  for (const marker of CONTENT_MARKERS) {
+    for (const match of clean.matchAll(marker)) {
+      const element = elementAt(clean, match.index);
+      const text = element ? plain(element) : '';
+      if (text.length >= MIN_ARTICLE_CHARS) return text;
+      if (text.length > longest.length) longest = text;
+    }
+  }
+  if (longest) return longest;
+
+  const paragraphs = [...clean.matchAll(/<p(?=[\s>])[^>]*>([\s\S]*?)<\/p>/gi)].map((m) => plain(m[1]!)).filter((p) => p.length >= MIN_PARAGRAPH_CHARS);
+  const running = paragraphs.join('\n');
+  return running.length >= MIN_ARTICLE_CHARS ? running : plain(clean);
+}
+
+/**
+ * A page title without the site's name after it ("Article - Site name"). `feedTitle` is
+ * the article's title as the site's own feed gives it, when there is one.
+ */
+export function articleTitle(title: string | undefined, siteName: string | undefined, feedTitle: string | undefined): string | undefined {
+  const text = title?.replace(/\s+/g, ' ').trim();
+  if (!text) return feedTitle?.replace(/\s+/g, ' ').trim() || undefined;
+  const separator = /^\s*[-–—|·»:]\s+/;
+  const feed = feedTitle?.replace(/\s+/g, ' ').trim();
+  if (feed && text.startsWith(feed) && separator.test(text.slice(feed.length))) return feed;
+  if (siteName && text.length > siteName.length && text.endsWith(siteName)) {
+    const head = text.slice(0, -siteName.length);
+    const cut = /\s+[-–—|·»:]\s*$/.exec(head);
+    if (cut) return head.slice(0, cut.index).trim() || text;
+  }
+  return text;
 }
 
 /** `<meta property|name="key" content="...">`, either attribute order. */
