@@ -15,6 +15,8 @@ const schema = z.object({
   REDIS_URL: z.string().min(1),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   WORKER_METRICS_PORT: z.coerce.number().int().min(0).default(9464),
+  /** Where /metrics listens. Default: this machine only. Set 0.0.0.0 only on a private network (e.g. for Prometheus in another container). */
+  WORKER_METRICS_HOST: z.string().default('127.0.0.1'),
   COLLECT_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(4),
   /** Items asked for per collection run. */
   COLLECT_MAX_ITEMS: z.coerce.number().int().min(1).max(1000).default(50),
@@ -80,5 +82,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
   if (!parsed.success) {
     throw new Error(`Invalid configuration: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
   }
-  return parsed.data;
+  const v = parsed.data;
+  // The passwords in docker-compose.yml's fallbacks are public: they are for development only.
+  if (v.NODE_ENV === 'production') {
+    if (v.DATABASE_URL.includes('hub_app_dev_password')) throw new Error('Invalid configuration: DATABASE_URL still has the development password (set APP_DB_PASSWORD)');
+    if (v.S3_SECRET_KEY === 'hub_dev_s3_secret') throw new Error('Invalid configuration: S3_SECRET_KEY still has the development value');
+  }
+  return v;
 }

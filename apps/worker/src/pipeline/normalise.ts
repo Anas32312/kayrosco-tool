@@ -38,6 +38,22 @@ export type NormaliseResult = { ok: true; item: Normalised } | { ok: false; reas
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+
+/**
+ * A link taken from collected data, or undefined. Only absolute http(s) addresses are kept:
+ * what we store is shown in the panel and handed to websites through the API, so a
+ * "javascript:" or "data:" address must never get in. `base` resolves a relative link.
+ */
+export function webLink(value: unknown, base?: string): string | undefined {
+  const text = str(value);
+  if (!text || text.length > 2000) return undefined;
+  try {
+    const url = new URL(text, base);
+    return (url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password ? url.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+}
 const num = (v: unknown): number | undefined => {
   if (typeof v === 'number' && Number.isFinite(v) && v >= 0) return v;
   if (typeof v === 'string' && /^\d+$/.test(v)) return Number(v);
@@ -110,7 +126,7 @@ function youtube(payload: unknown): NormaliseResult {
 function tiktok(payload: unknown): NormaliseResult {
   if (!isRecord(payload)) return { ok: false, reason: 'malformed' };
   const id = str(payload.id);
-  const url = str(payload.webVideoUrl);
+  const url = webLink(payload.webVideoUrl);
   if (!id || !url) return { ok: false, reason: 'malformed' };
   const author = isRecord(payload.authorMeta) ? payload.authorMeta : {};
   if (author.privateAccount === true) return { ok: false, reason: 'not_public' };
@@ -132,10 +148,10 @@ function tiktok(payload: unknown): NormaliseResult {
       fullText: text,
       language: str(payload.textLanguage)?.slice(0, 2) ?? detectLanguage(text),
       publishedAt: date(payload.createTimeISO),
-      author: handle ? defined({ handle, displayName: str(author.nickName), profileUrl: str(author.profileUrl) ?? `https://www.tiktok.com/@${encodeURIComponent(handle)}`, followers: num(author.fans) }) : undefined,
+      author: handle ? defined({ handle, displayName: str(author.nickName), profileUrl: webLink(author.profileUrl) ?? `https://www.tiktok.com/@${encodeURIComponent(handle)}`, followers: num(author.fans) }) : undefined,
       engagement: defined({ views: num(payload.playCount), likes: num(payload.diggCount), comments: num(payload.commentCount), shares: num(payload.shareCount) }),
       hashtags: [...new Set([...tagList(tags), ...hashtagsIn(text)])],
-      thumbnailUrl: str(video.coverUrl),
+      thumbnailUrl: webLink(video.coverUrl),
       metadata: defined({ durationSeconds: num(video.duration), isAd: payload.isAd === true ? true : undefined }),
     }),
   };
@@ -147,7 +163,7 @@ export const WEB_EXCERPT_CHARS = 300;
 /** A page from the web connectors: `{ url, title, html, ... }`. */
 function web(payload: unknown): NormaliseResult {
   if (!isRecord(payload)) return { ok: false, reason: 'malformed' };
-  const url = str(payload.url);
+  const url = webLink(payload.url);
   const html = typeof payload.html === 'string' ? payload.html : undefined;
   if (!url || html === undefined) return { ok: false, reason: 'malformed' };
   let host: string;
@@ -179,7 +195,7 @@ function web(payload: unknown): NormaliseResult {
       author: defined({ handle: host, displayName: siteName, profileUrl: `https://${host}/` }),
       hashtags: hashtagsIn(body).slice(0, 30),
       // A link to the site's own image. Shown from there or not at all.
-      thumbnailUrl: metaContent(html, 'og:image'),
+      thumbnailUrl: webLink(metaContent(html, 'og:image'), url),
       metadata: defined({ site: host, truncated: payload.truncated === true ? true : undefined, fetchedWith: str(payload.fetchedWith) }),
     }),
   };

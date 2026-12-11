@@ -23,6 +23,8 @@ const WINDOW_MS = 60_000;
 const UNKNOWN_CACHE_MS = 5_000;
 /** last_used_at is written at most this often per key. */
 const TOUCH_EVERY_MS = 60_000;
+/** Requests with a missing, unknown or revoked key allowed per address per minute, before 429. */
+export const BAD_KEY_LIMIT_PER_MINUTE = 30;
 
 /**
  * Authenticates a request by API key (header X-API-Key, or Authorization: Bearer) and
@@ -43,11 +45,17 @@ export class ApiKeyGuard implements CanActivate {
     const req = ctx.switchToHttp().getRequest<KeyedRequest>();
     const res = ctx.switchToHttp().getResponse<Response>();
     const key = this.extract(req);
-    if (!key) throw new UnauthorizedException('Send your API key in the X-API-Key header');
-
-    const hash = hashApiKey(key);
-    const row = await this.lookup(hash);
-    if (!row || !row.active) throw new UnauthorizedException('Unknown or revoked API key');
+    const hash = key ? hashApiKey(key) : undefined;
+    const row = hash ? await this.lookup(hash) : null;
+    if (!row || !row.active) {
+      // Guessing keys is slowed per address; a valid key is never affected by this.
+      const bad = await this.counter.hit(`bad|${req.ip ?? 'unknown'}`, WINDOW_MS);
+      if (bad.count > BAD_KEY_LIMIT_PER_MINUTE) {
+        res.setHeader('Retry-After', String(Math.max(1, Math.ceil(bad.resetMs / 1000))));
+        throw new HttpException('Too many requests without a valid API key', HttpStatus.TOO_MANY_REQUESTS);
+      }
+      throw new UnauthorizedException(key ? 'Unknown or revoked API key' : 'Send your API key in the X-API-Key header');
+    }
 
     const hit = await this.counter.hit(row.id, WINDOW_MS);
     const remaining = Math.max(0, row.rate_limit_per_minute - hit.count);

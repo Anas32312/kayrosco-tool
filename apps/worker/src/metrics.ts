@@ -47,7 +47,8 @@ export class Metrics {
   }
 
   /** Serves GET /metrics. Port 0 picks a free port. */
-  serve(port: number): Promise<Server> {
+  /** Listens on this machine only unless told otherwise: the numbers include tenant ids and spend. */
+  serve(port: number, host = '127.0.0.1'): Promise<Server> {
     const server = createServer((req, res) => {
       if (req.url !== '/metrics') {
         res.writeHead(404).end();
@@ -58,6 +59,6 @@ export class Metrics {
         .then((body) => res.writeHead(200, { 'Content-Type': this.registry.contentType }).end(body))
         .catch(() => res.writeHead(500).end());
     });
-    return new Promise((resolve) => server.listen(port, () => resolve(server)));
+    return new Promise((resolve) => server.listen(port, host, () => resolve(server)));
   }
 }

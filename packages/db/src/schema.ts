@@ -80,8 +80,15 @@ export const users = pgTable(
     passwordHash: text('password_hash').notNull(),
     role: userRole('role').notNull().default('viewer'),
     active: boolean('active').notNull().default(true),
-    /** Reserved for admin 2FA (TOTP). Not used yet. */
+    /** Two-factor sign-in (TOTP): the shared secret, encrypted by the API. Set at setup, in force once totpEnabledAt is set. */
     totpSecret: text('totp_secret'),
+    totpEnabledAt: ts('totp_enabled_at'),
+    /** The last 30-second step a code was accepted for: a code cannot be used twice. */
+    totpLastStep: bigint('totp_last_step', { mode: 'number' }),
+    /** SHA-256 of each unused recovery code. */
+    totpRecoveryHashes: jsonb('totp_recovery_hashes').$type<string[]>().notNull().default([]),
+    /** Sign-ins made before this moment are no longer accepted (set when the password changes or two-factor is reset). */
+    sessionsValidFrom: ts('sessions_valid_from'),
     lastLoginAt: ts('last_login_at'),
     createdAt: createdAt(),
   },
@@ -506,7 +513,7 @@ export const alertChannels = pgTable(
     tenantId: tenantId(),
     kind: text('kind').notNull(),
     name: text('name').notNull(),
-    /** slack: { url }. telegram: { chatId }. */
+    /** slack: { url }. telegram: { chatId }. email: { to }. */
     config: jsonb('config').$type<Record<string, string>>().notNull(),
     enabled: boolean('enabled').notNull().default(true),
     createdAt: createdAt(),

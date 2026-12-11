@@ -1,6 +1,7 @@
 export * from './types.js';
 export * from './errors.js';
 export * from './http.js';
+export * from './safe-http.js';
 export * from './policy.js';
 export * from './router/budget.js';
 export * from './router/circuit-breaker.js';

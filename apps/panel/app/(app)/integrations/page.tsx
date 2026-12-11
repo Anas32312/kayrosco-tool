@@ -10,7 +10,7 @@ import { useLoad } from '@/lib/use-load';
 interface Key { id: string; name: string; prefix: string; active: boolean; rateLimitPerMinute: number; lastUsedAt: string | null; createdAt: string }
 interface Delivery { id: string; event: string; status: string; attempts: number; lastStatusCode: number | null; lastError: string | null; createdAt: string }
 interface Hook { id: string; url: string; events: string[]; active: boolean; deliveries: Delivery[] }
-interface Channel { id: string; kind: 'slack' | 'telegram'; name: string; enabled: boolean; target: string }
+interface Channel { id: string; kind: 'slack' | 'telegram' | 'email'; name: string; enabled: boolean; target: string }
 
 function Secret({ label, value, onDone }: { label: string; value: string; onDone: () => void }) {
   return (
@@ -139,8 +139,8 @@ function Hooks() {
 }
 
 function Channels() {
-  const { data, error, reload } = useLoad<{ items: Channel[]; telegramConfigured: boolean }>('alert-channels');
-  const [kind, setKind] = useState<'slack' | 'telegram'>('slack');
+  const { data, error, reload } = useLoad<{ items: Channel[]; telegramConfigured: boolean; emailConfigured: boolean }>('alert-channels');
+  const [kind, setKind] = useState<'slack' | 'telegram' | 'email'>('slack');
   const [err, setErr] = useState<string>();
   const [info, setInfo] = useState<string>();
   async function create(e: FormEvent<HTMLFormElement>) {
@@ -149,7 +149,7 @@ function Channels() {
     const f = new FormData(form);
     setErr(undefined);
     try {
-      await api('alert-channels', { method: 'POST', body: { kind, name: f.get('name'), ...(kind === 'slack' ? { url: f.get('target') } : { chatId: f.get('target') }) } });
+      await api('alert-channels', { method: 'POST', body: { kind, name: f.get('name'), ...(kind === 'slack' ? { url: f.get('target') } : kind === 'email' ? { to: f.get('target') } : { chatId: f.get('target') }) } });
       form.reset();
       await reload();
     } catch (x) {
@@ -166,12 +166,13 @@ function Channels() {
       <h2 id="channels" className="text-base font-semibold">Alert channels</h2>
       <p className="text-sm text-muted">Where we tell you about a failing source, a used-up budget, a bad review, a sudden trend or a takedown close to its deadline. Email alerts are not built yet.</p>
       {data && !data.telegramConfigured && <Notice>Telegram needs <code>TELEGRAM_BOT_TOKEN</code> set on the server.</Notice>}
+      {data && !data.emailConfigured && <Notice>E-mail is switched off. To use it, set <code>SMTP_HOST</code>, <code>SMTP_FROM</code>, <code>SMTP_USER</code> and <code>SMTP_PASSWORD</code> on the server (your own mail account; see the runbook).</Notice>}
       {(err ?? error) && <Notice tone="bad">{err ?? error}</Notice>}
       {info && <Notice tone="good">{info}</Notice>}
       <form onSubmit={create} className="flex flex-wrap items-end gap-2">
-        <Field label="Type"><Select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}><option value="slack">Slack</option><option value="telegram">Telegram</option></Select></Field>
+        <Field label="Type"><Select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}><option value="slack">Slack</option><option value="telegram">Telegram</option><option value="email">E-mail</option></Select></Field>
         <Field label="Name"><Input name="name" required maxLength={80} placeholder="Ops" /></Field>
-        <Field label={kind === 'slack' ? 'Incoming webhook address' : 'Chat id'}><Input name="target" required className="min-w-72" placeholder={kind === 'slack' ? 'https://hooks.slack.com/services/…' : '-1001234567890'} /></Field>
+        <Field label={kind === 'slack' ? 'Incoming webhook address' : kind === 'email' ? 'E-mail address' : 'Chat id'}><Input name="target" required type={kind === 'email' ? 'email' : 'text'} className="min-w-72" placeholder={kind === 'slack' ? 'https://hooks.slack.com/services/…' : kind === 'email' ? 'you@example.al' : '-1001234567890'} /></Field>
         <Button type="submit" variant="primary">Add channel</Button>
       </form>
       {data?.items.length === 0 && <Empty title="No channels yet" />}

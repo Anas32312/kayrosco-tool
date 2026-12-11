@@ -10,13 +10,18 @@ import { ACCESS_KEY, type Access, type AuthedRequest } from './decorators.js';
 export interface TokenPayload {
   sub: string;
   tid: string;
+  /** Issued at, in seconds. Added by the JWT library. */
+  iat?: number;
+  /** Issued at, in milliseconds: "sign out everywhere" must also catch a token from the same second. */
+  ims?: number;
 }
 
 /**
  * Global guard: a role check on every endpoint. Deny by default: a handler without
  * @Public, @Authenticated or @RequirePermission is refused, so a forgotten decorator
- * fails closed. The user is re-read on every request, so deactivating someone or
- * changing their role takes effect at once, not when their token expires.
+ * fails closed. The user is re-read on every request, so deactivating someone,
+ * changing their role or changing their password takes effect at once, not when
+ * their token expires.
  */
 @Injectable()
 export class AuthGuard implements CanActivate {
@@ -50,11 +55,16 @@ export class AuthGuard implements CanActivate {
           displayName: users.displayName,
           role: users.role,
           active: users.active,
+          sessionsValidFrom: users.sessionsValidFrom,
         })
         .from(users)
         .where(eq(users.id, payload.sub)),
     );
     if (!user || !user.active || !isRole(user.role)) throw new UnauthorizedException('Account is not active');
+    // A password change or a two-factor reset ends the sign-ins made before it.
+    if (user.sessionsValidFrom && (payload.ims ?? (payload.iat ?? 0) * 1000) < user.sessionsValidFrom.getTime()) {
+      throw new UnauthorizedException('Signed out because the password or two-factor setting changed. Sign in again.');
+    }
     req.user = { id: user.id, tenantId: user.tenantId, email: user.email, displayName: user.displayName, role: user.role };
 
     if (!access) throw new ForbiddenException('This endpoint declares no access rule');

@@ -12,6 +12,21 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { createHmac, randomBytes } from 'node:crypto';
+
+/** The six-digit code an authenticator app would show (RFC 6238), so the test can play the phone. */
+function totp(secret, step) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = '';
+  for (const c of secret) bits += alphabet.indexOf(c).toString(2).padStart(5, '0');
+  const key = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(step));
+  const mac = createHmac('sha1', key).update(counter).digest();
+  const offset = mac[mac.length - 1] & 15;
+  return String((mac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, '0');
+}
+
 
 const here = dirname(fileURLToPath(import.meta.url));
 const env = { ...process.env };
@@ -37,6 +52,8 @@ async function step(name, fn) {
   } catch (err) {
     results.push(`FAIL  ${name}: ${String(err.message).split('\n')[0]}`);
     process.exitCode = 1;
+    // What the browser showed when the step failed.
+    await page.screenshot({ path: join(shots, `failed-${results.length}.png`) }).catch(() => undefined);
   }
 }
 
@@ -174,6 +191,8 @@ try {
     const field = page.getByLabel('Summary · English');
     await field.fill('A reviewer wrote this: area jam (all shortcut letters).');
     await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
+    // On a second run the text is already there: wait for the dialog itself to go.
+    await page.getByRole('dialog').waitFor({ state: 'hidden' });
     await page.getByText('A reviewer wrote this: area jam (all shortcut letters).').waitFor();
     await page.getByText('Edited by a moderator').waitFor();
     if ((await countWaiting()) !== waiting) throw new Error('typing in the dialog changed the queue');
@@ -183,6 +202,7 @@ try {
     await page.keyboard.press('p');
     await page.getByRole('dialog').getByLabel('Place').selectOption({ label: 'Berat' });
     await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
+    await page.getByRole('dialog').waitFor({ state: 'hidden' });
     await page.getByText('set by a moderator').waitFor();
     await shot('6-review-edited');
   });
@@ -322,6 +342,110 @@ try {
     await page.getByRole('cell', { name: 'place.create' }).first().waitFor();
     await page.getByRole('cell', { name: 'api_key.delete' }).first().waitFor();
     await shot('12-admin');
+  });
+
+  // Two-factor sign-in, on a throw-away user so the owner's own sign-in is never at risk.
+  const tempEmail = `e2e-${tag}@example.com`;
+  const tempPassword = `pw-${tag}-${randomBytes(9).toString('base64url')}`;
+  const second = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+  const other = await second.newPage();
+  other.on('pageerror', (e) => problems.push(`page error: ${e.message}`));
+  let totpSecret = '';
+  let recovery = [];
+  let usedStep = 0;
+
+  await step('team: add a user (the audit log is on the same page)', async () => {
+    const usersSection = page.locator('section', { has: page.getByRole('heading', { name: 'Users and roles' }) });
+    await usersSection.locator('input[name="email"]').fill(tempEmail);
+    await usersSection.locator('input[name="name"]').fill(`E2E ${tag}`);
+    await usersSection.locator('select[name="role"]').selectOption('viewer');
+    await usersSection.locator('input[name="password"]').fill(tempPassword);
+    await usersSection.getByRole('button', { name: 'Add user' }).click();
+    await usersSection.getByText(tempEmail).waitFor();
+  });
+
+  await step('two-factor: set up with the password, scan/enter the key, switch on, get recovery codes once', async () => {
+    await other.goto(`${base}/login`);
+    await other.getByLabel('E-mail').fill(tempEmail);
+    await other.getByLabel('Password').fill(tempPassword);
+    await other.getByRole('button', { name: 'Sign in' }).click();
+    await other.getByRole('heading', { name: 'Dashboard' }).waitFor();
+    await other.getByRole('link', { name: new RegExp(`E2E ${tag}`) }).click();
+    await other.getByRole('heading', { name: 'Two-factor sign-in' }).waitFor();
+    await other.getByLabel('Your password').fill(tempPassword);
+    await other.getByRole('button', { name: 'Set up two-factor' }).click();
+    await other.getByAltText('QR code for your authenticator app').waitFor();
+    totpSecret = (await other.locator('code').first().textContent()).replace(/\s/g, '');
+    if (!/^[A-Z2-7]{32}$/.test(totpSecret)) throw new Error('no key shown');
+    await other.getByLabel(/Enter the six-digit code/).fill('000000');
+    await other.getByRole('button', { name: 'Switch on' }).click();
+    await other.getByText(/That code is not right/).waitFor();
+    usedStep = Math.floor(Date.now() / 30_000);
+    await other.getByLabel(/Enter the six-digit code/).fill(totp(totpSecret, usedStep));
+    await other.getByRole('button', { name: 'Switch on' }).click();
+    const list = other.getByRole('list', { name: 'Recovery codes' });
+    await list.waitFor();
+    recovery = await list.getByRole('listitem').allTextContents();
+    if (recovery.length !== 10) throw new Error(`expected 10 recovery codes, saw ${recovery.length}`);
+    await other.screenshot({ path: join(shots, '13-two-factor.png'), fullPage: true });
+    await other.getByRole('button', { name: 'I have saved them' }).click();
+    await other.getByText('10 recovery codes left.').waitFor();
+    if (await other.getByText(recovery[0]).count()) throw new Error('recovery codes still on screen');
+  });
+
+  await step('two-factor: sign-in asks for the code; a wrong one is refused, the app code works', async () => {
+    await other.getByRole('button', { name: 'Sign out' }).click();
+    await other.waitForURL('**/login');
+    await other.getByLabel('E-mail').fill(tempEmail);
+    await other.getByLabel('Password').fill(tempPassword);
+    await other.getByRole('button', { name: 'Sign in' }).click();
+    const code = other.getByLabel(/Code from your authenticator app/);
+    await code.waitFor();
+    await code.fill('000000');
+    await other.getByRole('button', { name: 'Sign in' }).click();
+    await other.getByText('That code is not right').waitFor();
+    // A code is accepted once, so wait for the next 30-second step.
+    while (Math.floor(Date.now() / 30_000) <= usedStep) await new Promise((r) => setTimeout(r, 500));
+    await code.fill(totp(totpSecret, Math.floor(Date.now() / 30_000)));
+    await other.getByRole('button', { name: 'Sign in' }).click();
+    await other.getByRole('heading', { name: 'Dashboard' }).waitFor();
+  });
+
+  await step('two-factor: a recovery code signs in once; the owner sees who has it on', async () => {
+    await other.getByRole('button', { name: 'Sign out' }).click();
+    await other.waitForURL('**/login');
+    await other.getByLabel('E-mail').fill(tempEmail);
+    await other.getByLabel('Password').fill(tempPassword);
+    await other.getByRole('button', { name: 'Sign in' }).click();
+    await other.getByLabel(/Code from your authenticator app/).fill(recovery[0]);
+    await other.getByRole('button', { name: 'Sign in' }).click();
+    await other.getByRole('heading', { name: 'Dashboard' }).waitFor();
+    await other.goto(`${base}/account`);
+    await other.getByText('9 recovery codes left.').waitFor();
+    await page.reload();
+    const row = page.locator('div', { hasText: tempEmail }).last();
+    await row.getByText('two-factor on').waitFor();
+  });
+
+  await step('two-factor: the owner resets it for a lost phone; the user is then switched off', async () => {
+    const row = page.locator('div', { hasText: tempEmail }).last();
+    await row.getByRole('button', { name: 'Reset two-factor' }).click();
+    await row.getByText('no two-factor').waitFor();
+    // A reset ends the user's sessions: they sign in again, now with the password alone.
+    await other.goto(`${base}/account`);
+    await other.waitForURL('**/login**');
+    await other.getByLabel('E-mail').fill(tempEmail);
+    await other.getByLabel('Password').fill(tempPassword);
+    await other.getByRole('button', { name: 'Sign in' }).click();
+    await other.waitForURL((url) => !url.pathname.startsWith('/login'));
+    await other.goto(`${base}/account`);
+    await other.getByRole('button', { name: 'Set up two-factor' }).waitFor();
+    await row.getByRole('button', { name: 'Disable' }).click();
+    await row.getByText('disabled').waitFor();
+    // A disabled user's session ends at once.
+    await other.goto(`${base}/`);
+    await other.waitForURL('**/login**');
+    await second.close();
   });
 
   await step('sign out ends the session', async () => {

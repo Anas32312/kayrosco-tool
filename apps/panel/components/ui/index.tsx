@@ -65,7 +65,9 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
 /** A modal on the browser's own dialog element: focus is kept inside it and Escape closes it. */
 export function Dialog({ open, onClose, title, children, wide }: { open: boolean; onClose: () => void; title: string; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const wanted = useRef(open);
   useEffect(() => {
+    wanted.current = open;
     const dialog = ref.current;
     if (!dialog) return;
     if (open && !dialog.open) dialog.showModal();
@@ -74,7 +76,11 @@ export function Dialog({ open, onClose, title, children, wide }: { open: boolean
   return (
     <dialog
       ref={ref}
-      onClose={onClose}
+      // The browser reports "closed" a moment after the fact. Only a close the page did not
+      // ask for (Esc) is news; reporting our own would shut a dialog opened in the meantime.
+      onClose={() => {
+        if (wanted.current) onClose();
+      }}
       onClick={(e) => {
         if (e.target === ref.current) onClose();
       }}

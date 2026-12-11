@@ -10,6 +10,7 @@
  */
 import { createHmac } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
+import { privateAddressRefusal, publicFetch } from '@hub/connectors';
 import { checkWebhookUrl, isPrivateAddress } from '@hub/core';
 import { and, asc, eq, lte, sql, webhookDeliveries, webhooks, withTenant, type Db } from '@hub/db';
 import { tenantIds } from './scheduler.js';
@@ -60,12 +61,18 @@ export async function refuseReason(url: string, deps: Pick<DeliveryDeps, 'allowP
   }
   if (addresses.length === 0) return `Cannot resolve ${host}`;
   const bad = addresses.find((a) => isPrivateAddress(a));
-  return bad ? `${host} points to a private address (${bad})` : null;
+  // The address itself is not repeated: the message is shown to the tenant.
+  return bad ? `${host} points to a private address` : null;
 }
 
 export async function runWebhookTick(deps: DeliveryDeps): Promise<DeliveryResult> {
   const total: DeliveryResult = { delivered: 0, retrying: 0, failed: 0 };
-  const send = deps.fetch ?? fetch;
+  // The pre-check above gives a clear message; this is what enforces it. The connection is
+  // opened through the public-only dispatcher, which checks the address it really connects
+  // to, so a name that answers differently a second time (DNS rebinding) gains nothing.
+  const guarded = ((url: string, init: RequestInit) =>
+    publicFetch(url, { method: init.method ?? 'POST', headers: init.headers as Record<string, string>, body: init.body as string, redirect: 'manual', timeoutMs: TIMEOUT_MS, ...(init.signal && { signal: init.signal }) })) as unknown as typeof fetch;
+  const send = deps.fetch ?? (deps.allowPrivate ? fetch : guarded);
   for (const tenantId of deps.onlyTenants ?? (await tenantIds(deps.db))) {
     const now = new Date(deps.now());
     const due = await withTenant(deps.db, tenantId, (tx) =>
@@ -104,7 +111,10 @@ export async function runWebhookTick(deps: DeliveryDeps): Promise<DeliveryResult
             code = res.status;
             if (res.status < 200 || res.status >= 300) error = `Receiver answered ${res.status}`;
           } catch (err) {
-            error = err instanceof Error ? err.message.slice(0, 300) : 'Request failed';
+            if (privateAddressRefusal(err)) {
+              error = 'The address points to a private network';
+              permanent = true;
+            } else error = err instanceof Error ? err.message.slice(0, 300) : 'Request failed';
           }
         }
       }

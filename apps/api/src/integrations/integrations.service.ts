@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { checkSlackUrl, checkWebhookUrl, sendToChannel, type AlertChannelKind } from '@hub/core';
+import { checkSlackUrl, checkWebhookUrl, sendToChannel, type AlertChannelKind, type SendMail } from '@hub/core';
+import { checkEmailAddress, mailerFromEnv } from '@hub/mail';
 import { alertChannels, apiKeys, webhookDeliveries, webhooks, WEBHOOK_EVENTS, desc, eq } from '@hub/db';
 import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service.js';
@@ -15,8 +16,14 @@ export const hashApiKey = (key: string): string => createHash('sha256').update(k
 /** "https://hooks.slack.com/services/T0/B0/abcdef" -> "https://hooks.slack.com/services/…cdef" */
 const maskSecret = (text: string): string => (text.length > 8 ? `${text.slice(0, text.lastIndexOf('/') > 0 ? text.indexOf('/services/') + 10 : 4)}…${text.slice(-4)}` : '…');
 
+/** "operations@example.al" -> "op…@example.al": enough to recognise, not enough to harvest. */
+const maskEmail = (text: string): string => text.replace(/^(.{1,2})[^@]*(@.*)$/, '$1…$2');
+
 @Injectable()
 export class IntegrationsService {
+  /** Sends e-mail; undefined while e-mail is switched off. Replaceable in tests. */
+  mail: SendMail | undefined = mailerFromEnv();
+
   constructor(
     private readonly database: Database,
     private readonly audit: AuditService,
@@ -137,14 +144,16 @@ export class IntegrationsService {
     const rows = await this.database.withTenant(actor.tenantId, (tx) => tx.select().from(alertChannels).orderBy(desc(alertChannels.createdAt)));
     return {
       telegramConfigured: Boolean(this.config.telegramConfigured),
-      items: rows.map((r) => ({ id: r.id, kind: r.kind, name: r.name, enabled: r.enabled, target: r.kind === 'slack' ? maskSecret(r.config.url ?? '') : `chat ${r.config.chatId ?? ''}` })),
+      emailConfigured: Boolean(this.mail),
+      items: rows.map((r) => ({ id: r.id, kind: r.kind, name: r.name, enabled: r.enabled, target: r.kind === 'slack' ? maskSecret(r.config.url ?? '') : r.kind === 'email' ? maskEmail(r.config.to ?? '') : `chat ${r.config.chatId ?? ''}` })),
     };
   }
 
-  async createChannel(actor: AuthUser, input: { kind: AlertChannelKind; name: string; url?: string | undefined; chatId?: string | undefined }, ip: string | undefined) {
+  async createChannel(actor: AuthUser, input: { kind: AlertChannelKind; name: string; url?: string | undefined; chatId?: string | undefined; to?: string | undefined }, ip: string | undefined) {
     if (input.kind === 'slack' && !(input.url && checkSlackUrl(input.url))) throw new BadRequestException('A Slack channel needs an incoming-webhook address (https://hooks.slack.com/services/…)');
     if (input.kind === 'telegram' && !input.chatId) throw new BadRequestException('A Telegram channel needs a chat id');
-    const config: Record<string, string> = input.kind === 'slack' ? { url: input.url! } : { chatId: input.chatId! };
+    if (input.kind === 'email' && !(input.to && checkEmailAddress(input.to))) throw new BadRequestException('An e-mail channel needs one e-mail address');
+    const config: Record<string, string> = input.kind === 'slack' ? { url: input.url! } : input.kind === 'email' ? { to: input.to! } : { chatId: input.chatId! };
     return this.database.withTenant(actor.tenantId, async (tx) => {
       const [row] = await tx.insert(alertChannels).values({ tenantId: actor.tenantId, kind: input.kind, name: input.name, config }).returning({ id: alertChannels.id });
       await this.audit.record(tx, { tenantId: actor.tenantId, userId: actor.id, ip }, { action: 'alert_channel.create', entity: 'alert_channel', entityId: row!.id, after: { kind: input.kind, name: input.name } });
@@ -172,7 +181,7 @@ export class IntegrationsService {
   async testChannel(actor: AuthUser, id: string) {
     const [row] = await this.database.withTenant(actor.tenantId, (tx) => tx.select().from(alertChannels).where(eq(alertChannels.id, id)));
     if (!row) throw new NotFoundException('Channel not found');
-    return sendToChannel(row, 'Albania Content Hub: test message. Alerts will arrive here.');
+    return sendToChannel(row, row.kind === 'email' ? 'Test message. Alerts will arrive at this address.' : 'Albania Content Hub: test message. Alerts will arrive here.', process.env, this.mail);
   }
 }
 

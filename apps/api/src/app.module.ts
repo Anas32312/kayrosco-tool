@@ -8,6 +8,7 @@ import { AuthController } from './auth/auth.controller.js';
 import { AuthGuard } from './auth/auth.guard.js';
 import { AuthService } from './auth/auth.service.js';
 import { LoginThrottle } from './auth/login-throttle.js';
+import { TwoFactorService } from './auth/two-factor.service.js';
 import { APP_CONFIG, loadConfig, type AppConfig } from './config.js';
 import { Database } from './db/database.js';
 import { HealthController } from './health.controller.js';
@@ -51,7 +52,7 @@ export class PlatformModule {}
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, LoginThrottle, { provide: APP_GUARD, useClass: AuthGuard }],
+  providers: [AuthService, TwoFactorService, LoginThrottle, { provide: APP_GUARD, useClass: AuthGuard }],
 })
 export class AuthModule {}
 
@@ -89,7 +90,7 @@ export class V1Module {}
         pinoHttp: {
           level: config.logLevel,
           // Tokens and cookies never reach the logs.
-          redact: ['req.headers.authorization', 'req.headers.cookie'],
+          redact: ['req.headers.authorization', 'req.headers.cookie', 'req.headers["x-api-key"]', 'req.headers["x-hub-signature"]'],
         },
       }),
     }),

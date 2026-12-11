@@ -37,6 +37,17 @@ export function isPrivateAddress(address: string): boolean {
   return false;
 }
 
+/**
+ * Names that can only mean this machine or this network: no dot ("api", "redis" — other
+ * containers), localhost, and the suffixes reserved for private use. Literal addresses
+ * are not names: ask isPrivateAddress about those.
+ */
+export function isLocalHostname(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.$/, '');
+  if (host.includes(':') || /^\d+(\.\d+){3}$/.test(host)) return false;
+  return !host.includes('.') || host === 'localhost' || /\.(localhost|local|internal|lan|home|corp|intranet|test|invalid|example)$/.test(host);
+}
+
 export interface UrlCheck {
   ok: boolean;
   message?: string;
@@ -53,7 +64,7 @@ export function checkWebhookUrl(text: string, options: { allowHttp?: boolean } =
   }
   if (url.protocol !== 'https:' && !(options.allowHttp && url.protocol === 'http:')) return { ok: false, message: 'The address must start with https://' };
   if (url.username || url.password) return { ok: false, message: 'Put no user name or password in the address' };
-  if (url.hostname === 'localhost' || url.hostname.endsWith('.localhost') || url.hostname.endsWith('.internal')) {
+  if (isLocalHostname(url.hostname)) {
     if (!options.allowHttp) return { ok: false, message: 'The address points at this machine or a private network' };
   } else if (isPrivateAddress(url.hostname)) {
     if (!options.allowHttp) return { ok: false, message: 'The address points at a private network' };

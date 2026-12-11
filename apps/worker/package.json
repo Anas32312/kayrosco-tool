@@ -19,6 +19,7 @@
     "@hub/connectors": "workspace:*",
     "@hub/core": "workspace:*",
     "@hub/db": "workspace:*",
+    "@hub/mail": "workspace:*",
     "bullmq": "^6.7.12",
     "ioredis": "^6.1.1",
     "pino": "^10.4.0",

@@ -65,9 +65,9 @@ export function Shell({ user, children }: { user: SessionUser; children: ReactNo
               })}
             </nav>
             <div className="ml-auto flex items-center gap-3 text-sm">
-              <span className="text-muted">
+              <Link href="/account" aria-current={pathname.startsWith('/account') ? 'page' : undefined} className="text-muted underline-offset-2 hover:text-ink hover:underline" title="Your account and two-factor sign-in">
                 {user.displayName} · {user.role}
-              </span>
+              </Link>
               <Button size="sm" variant="ghost" onClick={signOut} disabled={leaving}>
                 Sign out
               </Button>

@@ -71,3 +71,37 @@ describe('review shortcuts', () => {
     expect(new Set(SHORTCUTS.map((s) => s.key)).size).toBe(SHORTCUTS.length);
   });
 });
+
+describe('safety checks', async () => {
+  const { safeNext, clientAddress, sameOrigin } = await import('../lib/safe');
+  const origin = 'https://panel.example.al';
+
+  it('after sign-in, only goes to a page of this site', () => {
+    expect(safeNext('/review?status=new#top', origin)).toBe('/review?status=new#top');
+    expect(safeNext('/', origin)).toBe('/');
+    for (const bad of [null, '', 'https://evil.example/', '//evil.example', '/\\evil.example', '/\t/evil.example', '/\n/evil.example', '\\\\evil.example', 'javascript:alert(1)', 'review']) {
+      expect(safeNext(bad, origin), JSON.stringify(bad)).toBe('/');
+    }
+  });
+
+  it("takes the visitor's address only from what our own proxies wrote", () => {
+    expect(clientAddress('1.2.3.4', 0)).toBeUndefined();
+    expect(clientAddress('1.2.3.4', 1)).toBe('1.2.3.4');
+    // The visitor wrote 9.9.9.9; the proxy appended what it saw.
+    expect(clientAddress('9.9.9.9, 1.2.3.4', 1)).toBe('1.2.3.4');
+    expect(clientAddress('9.9.9.9, 1.2.3.4, 10.0.0.2', 2)).toBe('1.2.3.4');
+    expect(clientAddress('1.2.3.4', 2)).toBeUndefined();
+    expect(clientAddress('<script>', 1)).toBeUndefined();
+    expect(clientAddress('2001:db8::1', 1)).toBe('2001:db8::1');
+    expect(clientAddress(null, 1)).toBeUndefined();
+  });
+
+  it('knows a request from its own pages', () => {
+    expect(sameOrigin('https://panel.example.al', 'panel.example.al')).toBe(true);
+    expect(sameOrigin('http://127.0.0.1:3000', '127.0.0.1:3000')).toBe(true);
+    expect(sameOrigin('https://evil.example', 'panel.example.al')).toBe(false);
+    expect(sameOrigin('https://panel.example.al.evil.example', 'panel.example.al')).toBe(false);
+    expect(sameOrigin(null, 'panel.example.al')).toBe(false);
+    expect(sameOrigin('null', 'panel.example.al')).toBe(false);
+  });
+});

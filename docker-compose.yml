@@ -32,7 +32,8 @@ services:
   # public image is no longer published; Versity Gateway is a free, open-source
   # (Apache 2.0) stand-in that speaks the same S3 API. Any S3 service works in its place.
   s3:
-    image: versity/versitygw:latest
+    # Pinned: "latest" would change under us on any pull. Raise it on purpose, after reading the release notes.
+    image: versity/versitygw:v1.11.0
     command: posix /data
     environment:
       ROOT_ACCESS_KEY: ${S3_ACCESS_KEY:-hubdev}
@@ -69,9 +70,18 @@ services:
       DATABASE_URL: postgres://hub_app:${APP_DB_PASSWORD:-hub_app_dev_password}@postgres:5432/${POSTGRES_DB:-hub}
       REDIS_URL: redis://redis:6379
       JWT_SECRET: ${JWT_SECRET:-}
+      # Who may tell the API the visitor's address: the panel, on the private compose network.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-uniquelocal}
       API_PORT: "4000"
       PAID_SERVICES_ENABLED: ${PAID_SERVICES_ENABLED:-false}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      # E-mail alerts through your own mail account. Off while SMTP_HOST is empty.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_SECURE: ${SMTP_SECURE:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
     ports:
       - "127.0.0.1:${API_PORT:-4000}:4000"
 
@@ -95,6 +105,13 @@ services:
       CRAWLER_USER_AGENT: ${CRAWLER_USER_AGENT:-}
       ENRICHMENT_PROVIDER: ${ENRICHMENT_PROVIDER:-fake}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      # E-mail alerts through your own mail account. Off while SMTP_HOST is empty.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_SECURE: ${SMTP_SECURE:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
 
   panel:
     build: { context: ., target: panel }
@@ -105,6 +122,8 @@ services:
       API_URL: http://api:4000
       # The panel is served over plain http on this machine. Set true behind TLS.
       PANEL_COOKIE_SECURE: ${PANEL_COOKIE_SECURE:-false}
+      # Reverse proxies in front of the panel (0: none; 1: behind nginx or Caddy).
+      PANEL_PROXY_HOPS: ${PANEL_PROXY_HOPS:-0}
     ports:
       - "127.0.0.1:${PANEL_PORT:-3000}:3000"
 

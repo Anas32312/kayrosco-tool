@@ -1,6 +1,7 @@
 /**
  * Alerts: looks for things a person should hear about and sends them to the tenant's
- * Slack / Telegram channels. Email is not built (see docs/adr/0010-content-api.md).
+ * Slack / Telegram / e-mail channels. E-mail goes over SMTP through the operator's own
+ * mail account and is off until SMTP_HOST is set (see docs/adr/0012-security-hardening.md).
  *
  * What is watched: a connector failing, the monthly budget at 80% and 100%, a new negative
  * review (rating 2 or lower), a hashtag suddenly much more frequent than usual, and a
@@ -10,7 +11,7 @@
  * condition is only recorded as sent when at least one channel received it, so adding a
  * channel later still delivers what is wrong right now.
  */
-import { connectorInfo, sendToChannel, type NotifyResult } from '@hub/core';
+import { connectorInfo, sendToChannel, type NotifyResult, type SendMail } from '@hub/core';
 import { alertChannels, alertState, eq, sql, tenants, withTenant, type Db } from '@hub/db';
 import { tenantIds } from './scheduler.js';
 
@@ -29,6 +30,8 @@ export interface AlertDeps {
   /** Replaceable in tests. */
   send?: (channel: { kind: string; config: Record<string, string> }, text: string) => Promise<NotifyResult>;
   onlyTenants?: readonly string[];
+  /** Sends e-mail. Absent: e-mail channels report that e-mail is not set up. */
+  mail?: SendMail | undefined;
 }
 
 export interface AlertResult {
@@ -107,7 +110,7 @@ export async function findAlerts(db: Db, tenantId: string, now: Date): Promise<A
 
 export async function runAlertTick(deps: AlertDeps): Promise<AlertResult> {
   const total: AlertResult = { found: 0, sent: 0, suppressed: 0 };
-  const send = deps.send ?? ((channel, text) => sendToChannel(channel, text));
+  const send = deps.send ?? ((channel, text) => sendToChannel(channel, text, process.env, deps.mail));
   for (const tenantId of deps.onlyTenants ?? (await tenantIds(deps.db))) {
     const now = new Date(deps.now());
     const alerts = await findAlerts(deps.db, tenantId, now);

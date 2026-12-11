@@ -15,6 +15,14 @@ const schema = z.object({
   WEBHOOK_ALLOW_PRIVATE: z.string().optional(),
   /** Only to tell the panel whether Telegram alerts can be sent. The worker sends them. */
   TELEGRAM_BOT_TOKEN: z.string().optional(),
+  /**
+   * Addresses allowed to say who the real client is (X-Forwarded-For): the panel and any
+   * reverse proxy in front of the API. Comma-separated addresses, ranges (10.0.0.0/8) or
+   * the words loopback, linklocal, uniquelocal. Empty: the header is ignored.
+   */
+  TRUSTED_PROXIES: z.string().optional(),
+  /** E-mail alerts: off until SMTP_HOST is set. Read by @hub/mail; the password never enters this object. */
+  SMTP_HOST: z.string().optional(),
 });
 
 export interface AppConfig {
@@ -28,6 +36,8 @@ export interface AppConfig {
   paidServicesEnabled: boolean;
   allowPrivateWebhooks: boolean;
   telegramConfigured: boolean;
+  trustedProxies: string[];
+  emailConfigured: boolean;
 }
 
 export const APP_CONFIG = Symbol('APP_CONFIG');
@@ -44,6 +54,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (v.NODE_ENV === 'production' && v.JWT_SECRET.startsWith('dev-only')) {
     throw new Error('Invalid configuration: JWT_SECRET is the development placeholder');
   }
+  if (v.NODE_ENV === 'production' && v.DATABASE_URL.includes('hub_app_dev_password')) {
+    throw new Error('Invalid configuration: DATABASE_URL still has the development password (set APP_DB_PASSWORD)');
+  }
   return {
     env: v.NODE_ENV,
     databaseUrl: v.DATABASE_URL,
@@ -55,5 +68,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     paidServicesEnabled: v.PAID_SERVICES_ENABLED === 'true' || v.PAID_SERVICES_ENABLED === '1',
     allowPrivateWebhooks: v.WEBHOOK_ALLOW_PRIVATE === 'true' && v.NODE_ENV !== 'production',
     telegramConfigured: Boolean(v.TELEGRAM_BOT_TOKEN),
+    emailConfigured: Boolean(v.SMTP_HOST?.trim()),
+    trustedProxies: (v.TRUSTED_PROXIES ?? '').split(',').map((s) => s.trim()).filter(Boolean),
   };
 }

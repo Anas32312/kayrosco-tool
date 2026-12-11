@@ -2,7 +2,7 @@ import { SUMMARY_LANGUAGES } from '@hub/core';
 import { describe, expect, it } from 'vitest';
 import { EMBEDDING_DIMENSIONS, HashEmbedder, createEmbedder } from '../src/pipeline/embeddings.js';
 import { CATEGORIES, FakeEnrichmentProvider, SUMMARY_MAX_CHARS } from '../src/pipeline/enrichment.js';
-import { WEB_EXCERPT_CHARS, isoDurationSeconds, normalise } from '../src/pipeline/normalise.js';
+import { WEB_EXCERPT_CHARS, isoDurationSeconds, normalise, webLink } from '../src/pipeline/normalise.js';
 import { MIN_LINK_CONFIDENCE, linkPlace, placeKeys, type PlaceRef } from '../src/pipeline/place-linking.js';
 import { detectLanguage, excerpt, fold, hamming, hashtagsIn, htmlToText, metaContent, simhash } from '../src/pipeline/text.js';
 import { tiktokRow, webPage, youtubeVideo } from './samples.js';
@@ -63,6 +63,21 @@ describe('text helpers', () => {
     it('is not computed for texts too short to compare', () => {
       expect(simhash('Ksamil beach sunset')).toBeUndefined();
     });
+  });
+});
+
+describe('links taken from collected data', () => {
+  it('keeps absolute http(s) links and resolves relative ones against the page', () => {
+    expect(webLink('https://example.al/a.jpg')).toBe('https://example.al/a.jpg');
+    expect(webLink(' http://example.al/a ')).toBe('http://example.al/a');
+    expect(webLink('/img/a.jpg', 'https://example.al/blog/post')).toBe('https://example.al/img/a.jpg');
+  });
+
+  it('drops anything a browser could run or that hides a login', () => {
+    for (const bad of ['javascript:alert(1)', 'JaVaScRiPt:alert(1)', 'data:text/html,<script>1</script>', 'vbscript:x', 'file:///etc/passwd', 'not a link', '', 42, null, 'https://user:pw@example.al/', `https://example.al/${'a'.repeat(2100)}`]) {
+      expect(webLink(bad), String(bad).slice(0, 40)).toBeUndefined();
+    }
+    expect(webLink('javascript:alert(1)', 'https://example.al/')).toBeUndefined();
   });
 });
 

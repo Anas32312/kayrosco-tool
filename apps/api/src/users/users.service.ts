@@ -1,7 +1,7 @@
 import { canManageRole, type Role } from '@hub/core';
 import { hashPassword, users, type Tx } from '@hub/db';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { asc, eq } from '@hub/db';
+import { asc, eq, sql } from '@hub/db';
 import { AuditService } from '../audit/audit.service.js';
 import type { AuthUser } from '../auth/decorators.js';
 import { Database } from '../db/database.js';
@@ -15,6 +15,8 @@ const publicColumns = {
   active: users.active,
   lastLoginAt: users.lastLoginAt,
   createdAt: users.createdAt,
+  /** Whether two-factor sign-in is on. Never the secret. */
+  twoFactor: sql<boolean>`${users.totpEnabledAt} is not null`,
 };
 
 export interface CreateUserInput {
@@ -29,6 +31,7 @@ export interface UpdateUserInput {
   role?: Role | undefined;
   active?: boolean | undefined;
   password?: string | undefined;
+  resetTwoFactor?: true | undefined;
 }
 
 function isUniqueViolation(err: unknown): boolean {
@@ -100,6 +103,8 @@ export class UsersService {
           ...(input.role !== undefined && { role: input.role }),
           ...(input.active !== undefined && { active: input.active }),
           ...(passwordHash !== undefined && { passwordHash }),
+          ...((passwordHash !== undefined || input.resetTwoFactor) && { sessionsValidFrom: new Date() }),
+          ...(input.resetTwoFactor && { totpSecret: null, totpEnabledAt: null, totpLastStep: null, totpRecoveryHashes: [] }),
         })
         .where(eq(users.id, userId))
         .returning(publicColumns);
@@ -110,7 +115,7 @@ export class UsersService {
         entity: 'user',
         entityId: userId,
         before,
-        after: passwordHash === undefined ? after : { ...after, passwordChanged: true },
+        after: { ...after, ...(passwordHash !== undefined && { passwordChanged: true }), ...(input.resetTwoFactor && { twoFactorReset: true }) },
       });
       return after;
     });

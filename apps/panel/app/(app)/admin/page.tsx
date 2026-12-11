@@ -8,7 +8,7 @@ import { api, errorText } from '@/lib/api';
 import { relativeTime } from '@/lib/format';
 import { useLoad } from '@/lib/use-load';
 
-interface UserRow { id: string; email: string; displayName: string; role: (typeof ROLES)[number]; active: boolean; lastLoginAt?: string | null }
+interface UserRow { id: string; email: string; displayName: string; role: (typeof ROLES)[number]; active: boolean; twoFactor: boolean; lastLoginAt?: string | null }
 interface AuditRow { id: string; at: string; action: string; entity: string; entityId: string | null; userId: string | null; ip: string | null }
 
 function Users() {
@@ -50,10 +50,12 @@ function Users() {
           <span className="font-medium">{u.displayName}</span>
           <span className="text-sm text-muted">{u.email}</span>
           <Badge tone={u.active ? 'good' : 'neutral'}>{u.active ? 'active' : 'disabled'}</Badge>
+          <Badge tone={u.twoFactor ? 'good' : 'neutral'}>{u.twoFactor ? 'two-factor on' : 'no two-factor'}</Badge>
           {me.can('users:manage') ? (
             <span className="ml-auto flex gap-2">
               <Select aria-label={`Role of ${u.displayName}`} value={u.role} onChange={(e) => void patch(u.id, { role: e.target.value })}>{ROLES.map((r) => <option key={r}>{r}</option>)}</Select>
               <Button size="sm" onClick={() => void patch(u.id, { active: !u.active })}>{u.active ? 'Disable' : 'Enable'}</Button>
+              {u.twoFactor && u.id !== me.id && <Button size="sm" variant="danger" onClick={() => window.confirm(`Switch two-factor sign-in off for ${u.displayName}? Do this only when you are sure it is them asking (lost phone).`) && void patch(u.id, { resetTwoFactor: true })}>Reset two-factor</Button>}
             </span>
           ) : <Badge className="ml-auto">{u.role}</Badge>}
         </Card>

@@ -15,7 +15,7 @@ const KeyCreate = z.object({ name: Name, rateLimitPerMinute: Rate.default(120) }
 const KeyUpdate = z.object({ active: z.boolean().optional(), rateLimitPerMinute: Rate.optional() }).strict().refine((v) => Object.values(v).some((x) => x !== undefined), { message: 'Nothing to change' });
 const HookCreate = z.object({ url: z.string().trim().max(2000), events: Events.default([...WEBHOOK_EVENTS]) }).strict();
 const HookUpdate = z.object({ url: z.string().trim().max(2000).optional(), events: Events.optional(), active: z.boolean().optional() }).strict().refine((v) => Object.values(v).some((x) => x !== undefined), { message: 'Nothing to change' });
-const ChannelCreate = z.object({ kind: z.enum(ALERT_CHANNEL_KINDS), name: Name, url: z.string().trim().max(500).optional(), chatId: z.string().trim().max(100).optional() }).strict();
+const ChannelCreate = z.object({ kind: z.enum(ALERT_CHANNEL_KINDS), name: Name, url: z.string().trim().max(500).optional(), chatId: z.string().trim().max(100).optional(), to: z.string().trim().max(254).optional() }).strict();
 const ChannelUpdate = z.object({ enabled: z.boolean() }).strict();
 
 /** API keys, webhooks and alert channels: everything the website and the operator's chat connect through. */

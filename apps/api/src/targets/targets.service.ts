@@ -1,4 +1,4 @@
-import { MIN_INTERVAL_MINUTES, SOURCES, WATCH_TARGET_KINDS, connectorInfo, CONNECTOR_CATALOGUE, parseInterval, targetCollects, type Source, type WatchTargetKind } from '@hub/core';
+import { isLocalHostname, isPrivateAddress, MIN_INTERVAL_MINUTES, SOURCES, WATCH_TARGET_KINDS, connectorInfo, CONNECTOR_CATALOGUE, parseInterval, targetCollects, type Source, type WatchTargetKind } from '@hub/core';
 import { collectionRuns, places, watchTargets, type Tx } from '@hub/db';
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { and, asc, desc, eq, ilike, inArray, type SQL } from '@hub/db';
@@ -66,6 +66,9 @@ export function cleanTarget(input: TargetInput): { ok: true; target: Required<Pi
       return { ok: false, message: 'A site target needs a full URL, such as https://example.al/blog' };
     }
     if (url.protocol !== 'https:' && url.protocol !== 'http:') return { ok: false, message: 'A site URL must start with http:// or https://' };
+    // The crawler refuses these as well (and checks what the name resolves to); saying so here is kinder.
+    if (url.username || url.password) return { ok: false, message: 'A site URL cannot contain a user name or password' };
+    if (isLocalHostname(url.hostname) || isPrivateAddress(url.hostname)) return { ok: false, message: 'A site URL must be a public web address' };
     value = url.href;
   }
 

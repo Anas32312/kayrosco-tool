@@ -8,7 +8,12 @@ import { openApiDocument } from './openapi.js';
 import { V1Service } from './v1.service.js';
 
 /** The public content API is read-only, so answers may be cached at the edge for five minutes. The key is part of the cache key. */
-const CACHE = 'public, max-age=300, stale-while-revalidate=300';
+/**
+ * "private": the caller may keep an answer for five minutes, a shared cache in between may
+ * not. Answers differ per key, and a shared cache that ignored "Vary" would hand one
+ * tenant's content to another.
+ */
+const CACHE = 'private, max-age=300, stale-while-revalidate=300';
 
 const Paging = { limit: z.coerce.number().int().min(1).max(100).default(20), offset: z.coerce.number().int().min(0).max(10_000).default(0) };
 const Lang = z.enum(SUMMARY_LANGUAGES).default('en');

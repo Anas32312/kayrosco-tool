@@ -196,6 +196,23 @@ describe.skipIf(!dbTestsEnabled())('M6 jobs', () => {
       expect(sent.some((t) => /OVERDUE/.test(t))).toBe(true);
     });
 
+    it('an e-mail channel gets the alert through the mailer, and reports "not set up" without one', async () => {
+      await fx.admin.db.delete(alertState).where(eq(alertState.tenantId, tenant.id));
+      await fx.admin.db.update(alertChannels).set({ enabled: false }).where(eq(alertChannels.tenantId, tenant.id));
+      const [channel] = await fx.admin.db.insert(alertChannels).values({ tenantId: tenant.id, kind: 'email', name: 'inbox', config: { to: 'ops@example.al' } }).returning();
+      // No mailer (SMTP not configured): nothing is sent and nothing is recorded as sent.
+      const off = await runAlertTick({ db: app.db, now: () => now, onlyTenants: [tenant.id] });
+      expect(off.found).toBeGreaterThan(0);
+      expect(off.sent).toBe(0);
+      const mails: { to: string; subject: string; text: string }[] = [];
+      const on = await runAlertTick({ db: app.db, now: () => now, onlyTenants: [tenant.id], mail: async (to, subject, text) => (mails.push({ to, subject, text }), { ok: true }) });
+      expect(on.sent).toBe(off.found);
+      expect(mails).toHaveLength(off.found);
+      expect(mails.every((m) => m.to === 'ops@example.al' && m.subject.startsWith('Albania Content Hub: ') && m.text.length > 0)).toBe(true);
+      await fx.admin.db.delete(alertChannels).where(eq(alertChannels.id, channel!.id));
+      await fx.admin.db.update(alertChannels).set({ enabled: true }).where(eq(alertChannels.tenantId, tenant.id));
+    });
+
     it('does not record an alert as sent when every channel fails', async () => {
       await fx.admin.db.delete(alertState).where(eq(alertState.tenantId, tenant.id));
       const res = await runAlertTick({ db: app.db, now: () => now, send: async () => ({ ok: false, error: 'down' }), onlyTenants: [tenant.id] });

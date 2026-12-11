@@ -32,6 +32,9 @@ const engagementScore = sql`(select coalesce(e.views, 0) + 20 * coalesce(e.likes
 /** Age in days from when it was published (or collected). */
 const ageDays = sql`greatest(extract(epoch from (now() - coalesce(${contentItems.publishedAt}, ${contentItems.createdAt}))) / 86400, 0)`;
 
+/** A stored link as the API hands it out: http(s) only, whatever was collected before links were checked on the way in. */
+const link = (value: string | null): string | null => (value !== null && /^https?:\/\//i.test(value) ? value : null);
+
 /** Only what the website may show: published items. The status filter is in every query. */
 const live = eq(contentItems.status, 'published');
 
@@ -186,13 +189,13 @@ export class V1Service {
         language: r.language,
         publishedAt: r.publishedAt,
         // Where it lives: always link back, and embed only with the platform's own player.
-        url: r.url,
-        embedUrl: r.embedUrl,
-        thumbnailUrl: r.thumbnailUrl,
+        url: link(r.url) ?? '',
+        embedUrl: link(r.embedUrl),
+        thumbnailUrl: link(r.thumbnailUrl),
         source: r.source,
-        sources: sourceRows.filter((s) => s.contentItemId === r.id).map((s) => ({ source: s.source, url: s.url })),
+        sources: sourceRows.filter((s) => s.contentItemId === r.id).flatMap((s) => (link(s.url) ? [{ source: s.source, url: s.url }] : [])),
         // Credit to the creator, as the platforms' terms and the creators expect.
-        author: author ? { name: author.displayName ?? author.handle, handle: author.handle, profileUrl: author.profileUrl } : null,
+        author: author ? { name: author.displayName ?? author.handle, handle: author.handle, profileUrl: link(author.profileUrl) } : null,
         place: place ? { id: place.id, slug: place.slug, name: place.names } : null,
         engagement: engagement ? { views: engagement.views, likes: engagement.likes, comments: engagement.comments, shares: engagement.shares, at: engagement.at } : null,
         hashtags: r.hashtags,

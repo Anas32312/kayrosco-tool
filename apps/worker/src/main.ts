@@ -11,6 +11,7 @@ import { createEnrichmentProvider } from './pipeline/enrichment.js';
 import { processIngestJob } from './pipeline/ingest.js';
 import { S3RawStore } from './pipeline/raw-store.js';
 import { loadConfig } from './config.js';
+import { mailerFromEnv } from '@hub/mail';
 import { runAlertTick } from './alerts.js';
 import { runEngagementTick } from './engagement.js';
 import { runPurgeTick } from './purge.js';
@@ -25,6 +26,9 @@ async function main(): Promise<void> {
   loadRootEnv();
   const config = loadConfig();
   const log = pino({ level: config.LOG_LEVEL });
+  // E-mail alerts: off until SMTP_HOST is set. Half-filled settings stop the worker with a clear message.
+  const mail = mailerFromEnv();
+  log.info(mail ? 'e-mail alerts: on (SMTP)' : 'e-mail alerts: off (SMTP_HOST is not set)');
 
   const { db, close: closeDb } = createDb(config.DATABASE_URL);
   // BullMQ needs maxRetriesPerRequest: null on the connections its workers block on.
@@ -44,7 +48,7 @@ async function main(): Promise<void> {
   if (await loadState(shared, storage)) log.info('router state restored');
 
   const metrics = new Metrics({ defaults: true });
-  const metricsServer = config.WORKER_METRICS_PORT ? await metrics.serve(config.WORKER_METRICS_PORT) : undefined;
+  const metricsServer = config.WORKER_METRICS_PORT ? await metrics.serve(config.WORKER_METRICS_PORT, config.WORKER_METRICS_HOST) : undefined;
 
   const schedulerQueue = new Queue(QUEUES.scheduler, connection);
   const collectQueue = new Queue(QUEUES.collect, connection);
@@ -140,7 +144,7 @@ async function main(): Promise<void> {
     new Worker(
       QUEUES.alerts,
       async () => {
-        const result = await runAlertTick({ db, now: Date.now });
+        const result = await runAlertTick({ db, now: Date.now, mail });
         if (result.sent) log.info(result, 'alert tick');
         return result;
       },

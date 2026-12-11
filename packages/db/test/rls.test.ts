@@ -112,6 +112,10 @@ describe.skipIf(!dbTestsEnabled())('row-level security', () => {
     await expect(withTenant(app.db, a.id, (tx) => tx.delete(tenants).where(eq(tenants.id, a.id)))).rejects.toThrow();
   });
 
+  it('the app role cannot delete users (that would blank the history)', async () => {
+    await expect(withTenant(app.db, a.id, (tx) => tx.delete(users))).rejects.toThrow();
+  });
+
   it('the audit log is append-only for the app role', async () => {
     await withTenant(app.db, a.id, (tx) =>
       tx.insert(auditLog).values({ tenantId: a.id, action: 'test.event', entity: 'test', after: { ok: true } }),

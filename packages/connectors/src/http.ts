@@ -10,6 +10,8 @@ export interface HttpRequest {
   signal?: AbortSignal;
   /** 'manual' returns 3xx responses instead of following them. */
   redirect?: 'follow' | 'manual';
+  /** Stop reading the body after this many bytes (clients that support it). */
+  maxBytes?: number;
 }
 
 export interface HttpResponse {
@@ -20,7 +22,9 @@ export interface HttpResponse {
 }
 
 export const defaultHttp: HttpClient = async (url, init) => {
-  const res = await fetch(url, init);
+  // For the providers' own fixed API addresses. Addresses that come from outside go through publicHttp (safe-http.ts).
+  const { maxBytes: _maxBytes, ...rest } = init ?? {};
+  const res = await fetch(url, rest);
   return { status: res.status, text: () => res.text(), header: (name) => res.headers.get(name) };
 };
 

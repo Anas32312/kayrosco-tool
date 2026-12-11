@@ -21,6 +21,8 @@ const UpdateUserBody = z
     role: z.enum(ROLES).optional(),
     active: z.boolean().optional(),
     password: Password.optional(),
+    /** true switches the user's two-factor sign-in off (lost phone). They can set it up again. */
+    resetTwoFactor: z.literal(true).optional(),
   })
   .strict()
   .refine((v) => Object.values(v).some((x) => x !== undefined), { message: 'Nothing to change' });

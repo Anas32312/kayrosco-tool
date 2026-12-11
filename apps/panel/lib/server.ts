@@ -1,5 +1,6 @@
 /** Server-side only: where the API is, and the session cookie. The browser never sees the token. */
 import { cookies } from 'next/headers';
+import { clientAddress, sameOrigin } from './safe';
 
 export const SESSION_COOKIE = 'hub_session';
 /** Matches the API's default token lifetime (JWT_TTL=8h). An expired token is a 401 and a new login. */
@@ -13,6 +14,22 @@ export function apiUrl(): string {
 export function cookieSecure(): boolean {
   if (process.env.PANEL_COOKIE_SECURE) return process.env.PANEL_COOKIE_SECURE === 'true';
   return process.env.NODE_ENV === 'production';
+}
+
+/**
+ * The header that tells the API who the visitor is, for its login throttle and audit log.
+ * PANEL_PROXY_HOPS is the number of reverse proxies in front of the panel (0 when the
+ * browser talks to it directly, 1 behind nginx or Caddy). Whatever the visitor sent in
+ * X-Forwarded-For themselves is never passed on.
+ */
+export function forwardedFor(request: Request): Record<string, string> {
+  const address = clientAddress(request.headers.get('x-forwarded-for'), Number(process.env.PANEL_PROXY_HOPS ?? '0'));
+  return address ? { 'X-Forwarded-For': address } : {};
+}
+
+/** A change must come from one of this site's own pages. */
+export function fromThisSite(request: Request): boolean {
+  return sameOrigin(request.headers.get('origin'), request.headers.get('x-forwarded-host') ?? request.headers.get('host'));
 }
 
 export interface SessionUser {

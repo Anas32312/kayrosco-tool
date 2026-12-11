@@ -5,7 +5,8 @@
  */
 import robotsParser from 'robots-parser';
 import { ConnectorError } from '../errors.js';
-import { defaultHttp, type HttpClient } from '../http.js';
+import type { HttpClient } from '../http.js';
+import { isPrivateHost, privateAddressRefusal, publicHttp } from '../safe-http.js';
 import { RateLimiters } from '../router/rate-limiter.js';
 
 export interface PoliteFetcherOptions {
@@ -55,7 +56,8 @@ export class PoliteFetcher {
     }
     this.userAgent = options.userAgent;
     this.botName = options.userAgent.split('/')[0]!;
-    this.http = options.http ?? defaultHttp;
+    // Public addresses only, checked where the connection is opened (safe-http.ts).
+    this.http = options.http ?? publicHttp;
     this.now = options.now ?? Date.now;
     this.limiters = options.limiters ?? new RateLimiters({ maxPerMinute: 6, minPerMinute: 0.5, recoveryFactor: 1.05 }, this.now);
     this.robotsTtlMs = options.robotsTtlMs ?? 60 * 60_000;
@@ -84,8 +86,9 @@ export class PoliteFetcher {
     let rules: RobotsRules;
     try {
       await this.limiters.for(new URL(origin).hostname).acquire();
-      const res = await this.http(robotsUrl, { headers: this.headers(), ...(signal && { signal }) });
-      if (res.status >= 200 && res.status < 300) rules = robotsParser(robotsUrl, await res.text());
+      // Redirects are followed here (RFC 9309); every hop goes through the same address check. Half a megabyte is the size the RFC asks crawlers to read.
+      const res = await this.http(robotsUrl, { headers: this.headers(), maxBytes: 512_000, ...(signal && { signal }) });
+      if (res.status >= 200 && res.status < 300) rules = robotsParser(robotsUrl, (await res.text()).slice(0, 512_000));
       // No robots.txt: nothing is forbidden. Access denied to it: treat the site as closed to us.
       else if (res.status === 401 || res.status === 403) rules = 'deny_all';
       else if (res.status >= 400 && res.status < 500) rules = 'allow_all';
@@ -147,9 +150,10 @@ export class PoliteFetcher {
       const parsed = await this.gate(current, signal);
       let res;
       try {
-        res = await this.http(parsed.toString(), { headers: this.headers(), redirect: 'manual', ...(signal && { signal }) });
+        res = await this.http(parsed.toString(), { headers: this.headers(), redirect: 'manual', maxBytes: this.maxBodyBytes + 1, ...(signal && { signal }) });
       } catch (err) {
         if (err instanceof Error && err.name === 'AbortError') throw new ConnectorError('aborted', 'web: aborted');
+        if (privateAddressRefusal(err)) throw new ConnectorError('bad_request', 'web: private and local addresses are not fetched');
         throw new ConnectorError('transient', `web: could not reach ${parsed.hostname}`);
       }
       this.feedback(parsed.hostname, res.status);
@@ -188,17 +192,3 @@ export class PoliteFetcher {
   }
 }
 
-/** Literal private, loopback and link-local hosts. DNS names that resolve to such addresses are not caught here. */
-export function isPrivateHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return true;
-  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (v4) {
-    const [a, b] = [Number(v4[1]), Number(v4[2])];
-    return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || a >= 224;
-  }
-  if (host.includes(':')) {
-    return host === '::1' || host === '::' || /^f[cd]/.test(host) || /^fe[89ab]/.test(host) || host.startsWith('::ffff:');
-  }
-  return false;
-}

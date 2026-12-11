@@ -7,7 +7,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import type { AppConfig } from '../src/config.js';
 import { BullRunQueue } from '../src/queue/run-queue.js';
 
-const config = (redisUrl: string | undefined): AppConfig => ({ env: 'test', databaseUrl: 'postgres://x', jwtSecret: 'x'.repeat(32), jwtTtl: '8h', port: 0, logLevel: 'silent', redisUrl, paidServicesEnabled: false, allowPrivateWebhooks: false, telegramConfigured: false });
+const config = (redisUrl: string | undefined): AppConfig => ({ env: 'test', databaseUrl: 'postgres://x', jwtSecret: 'x'.repeat(32), jwtTtl: '8h', port: 0, logLevel: 'silent', redisUrl, paidServicesEnabled: false, allowPrivateWebhooks: false, telegramConfigured: false, trustedProxies: [], emailConfigured: false });
 
 describe('Run now queue', () => {
   it('says so when the API has no Redis configured, without crashing', async () => {

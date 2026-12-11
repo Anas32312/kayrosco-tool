@@ -24,7 +24,8 @@
   "dependencies": {
     "@hub/core": "workspace:*",
     "fast-xml-parser": "^5.12.1",
-    "robots-parser": "^3.1.2"
+    "robots-parser": "^3.1.2",
+    "undici": "^8.14.1"
   },
   "devDependencies": {
     "vitest": "^5.1.2"
