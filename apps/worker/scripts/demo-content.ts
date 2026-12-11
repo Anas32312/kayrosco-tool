@@ -7,7 +7,7 @@
  *
  * Free and offline: fake enrichment provider, hash embeddings, no object store.
  */
-import { and, createDb, eq, loadRootEnv, tenants, watchTargets } from '@hub/db';
+import { and, createDb, eq, loadRootEnv, tenants, watchTargets, placeProposals } from '@hub/db';
 import { HashEmbedder } from '../src/pipeline/embeddings.js';
 import { processEnrichJob } from '../src/pipeline/enrich.js';
 import { FakeEnrichmentProvider } from '../src/pipeline/enrichment.js';
@@ -61,6 +61,14 @@ async function main(): Promise<void> {
     const provider = new FakeEnrichmentProvider();
     const embedder = new HashEmbedder();
     for (const job of queue.enrich.values()) count(`enrich ${(await processEnrichJob({ db: app.db, raw, provider, embedder, now }, job)).status}`);
+    // Three proposed places for the Places screen, back to "waiting for a decision" on every run.
+    for (const [n, name] of ['Demo Tower', 'Demo Old Bridge', 'Demo Souvenir Shop'].entries()) {
+      await admin.db
+        .insert(placeProposals)
+        .values({ tenantId: tenant.id, name, type: 'attraction', sourceUrl: `https://blog.example.al/demo-place-${n + 1}` })
+        .onConflictDoUpdate({ target: [placeProposals.tenantId, placeProposals.sourceUrl], set: { status: 'proposed', placeId: null, decidedAt: null, decidedBy: null } });
+    }
+    outcomes['proposed places'] = 3;
     console.log(JSON.stringify(outcomes));
   } finally {
     await app.close();

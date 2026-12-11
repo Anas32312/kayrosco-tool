@@ -6,3 +6,4 @@ export * from './queues.js';
 export * from './catalogue.js';
 export * from './net-safety.js';
 export * from './notify.js';
+export * from './place-linking.js';

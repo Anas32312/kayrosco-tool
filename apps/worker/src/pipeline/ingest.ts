@@ -5,10 +5,10 @@
  *
  * Every step is idempotent: running the same job twice changes nothing the second time.
  */
-import { and, desc, eq, gte, isNull, sql, authors, contentItems, contentSources, engagementSnapshots, places, watchTargets, withTenant, type Db } from '@hub/db';
+import { and, desc, eq, gte, isNull, sql, authors, contentItems, contentSources, engagementSnapshots, placeProposals, places, watchTargets, withTenant, type Db } from '@hub/db';
 import type { IngestPayload, JobQueue } from '../queue.js';
 import { normalise } from './normalise.js';
-import { linkPlace, type PlaceRef } from './place-linking.js';
+import { linkPlace, localityOf, placeNamed, type PlaceRef } from './place-linking.js';
 import type { RawStore } from './raw-store.js';
 import { hamming, simhash } from './text.js';
 
@@ -103,7 +103,7 @@ export async function processIngestJob(deps: IngestDeps, job: IngestPayload): Pr
       .select({ id: places.id, slug: places.slug, names: places.names, aliases: places.aliases, type: places.type, city: places.city })
       .from(places)
       .where(eq(places.active, true));
-    const [target] = await tx.select({ placeId: watchTargets.placeId }).from(watchTargets).where(eq(watchTargets.id, job.targetId));
+    const [target] = await tx.select({ placeId: watchTargets.placeId, placesType: watchTargets.placesType }).from(watchTargets).where(eq(watchTargets.id, job.targetId));
     const link = linkPlace({ ...(item.title && { title: item.title }), text: item.fullText, hashtags: item.hashtags }, placeRows as PlaceRef[], target?.placeId);
 
     // ---- Store. The unique index on (tenant, source, external id) settles any race.
@@ -123,6 +123,7 @@ export async function processIngestJob(deps: IngestDeps, job: IngestPayload): Pr
         // page last changed, which is not the same thing, so it is not used.
         publishedAt: item.publishedAt ?? (job.publishedAt && item.metadata?.discoveredVia === 'feed' ? new Date(job.publishedAt) : null),
         authorId: authorId ?? null,
+        targetId: target ? job.targetId : null,
         placeId: link?.placeId ?? null,
         placeConfidence: link?.confidence ?? null,
         placeMethod: link?.method ?? null,
@@ -145,6 +146,15 @@ export async function processIngestJob(deps: IngestDeps, job: IngestPayload): Pr
     if (item.engagement && Object.keys(item.engagement).length > 0) {
       await tx.insert(engagementSnapshots).values({ tenantId: job.tenantId, contentItemId: created.id, at: now, views: item.engagement.views ?? null, likes: item.engagement.likes ?? null, comments: item.engagement.comments ?? null, shares: item.engagement.shares ?? null });
       await tx.update(contentItems).set({ engagementRefreshedAt: now }).where(eq(contentItems.id, created.id));
+    }
+    // ---- A page from a section that describes places: propose the place it describes,
+    // unless the catalogue already has one by that name. A person decides.
+    if (target?.placesType && item.title && !placeNamed(item.title, placeRows as PlaceRef[])) {
+      const near = link ? placeRows.find((p) => p.id === link.placeId) : undefined;
+      await tx
+        .insert(placeProposals)
+        .values({ tenantId: job.tenantId, name: item.title.slice(0, 200), type: target.placesType, city: localityOf(near), sourceUrl: item.url })
+        .onConflictDoNothing();
     }
     return { status: 'created', contentItemId: created.id, ...(link && { placeId: link.placeId }) };
   });

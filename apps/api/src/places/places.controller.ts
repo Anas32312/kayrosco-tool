@@ -1,11 +1,13 @@
-import { asc, eq, places, sql } from '@hub/db';
-import { Body, ConflictException, Controller, Get, NotFoundException, Param, Patch, Post } from '@nestjs/common';
+import { fold, placeKeys, slugFor } from '@hub/core';
+import { and, asc, eq, placeProposals, places, sql } from '@hub/db';
+import { Body, ConflictException, Controller, Get, HttpCode, NotFoundException, Param, Patch, Post } from '@nestjs/common';
 import { z } from 'zod';
 import { AuditService } from '../audit/audit.service.js';
 import { ClientIp, CurrentUser, RequirePermission, type AuthUser } from '../auth/decorators.js';
 import { isUniqueViolation } from '../common/db-errors.js';
 import { ZodPipe } from '../common/zod.pipe.js';
 import { Database } from '../db/database.js';
+import { linkSourcePage, relink } from './proposals.js';
 
 const Name = z.string().trim().min(1).max(200);
 const Names = z.object({ sq: Name, en: Name.optional(), it: Name.optional(), de: Name.optional() }).strict();
@@ -41,6 +43,10 @@ const UpdateBody = z
   .strict()
   .refine((v) => Object.values(v).some((x) => x !== undefined), { message: 'Nothing to change' })
   .refine(both, { message: 'Give both latitude and longitude, or neither' });
+
+const AcceptBody = z.object({ slug: Slug, names: Names, type: Fields.type, city: Optional.optional(), region: Optional.optional() }).strict();
+const MergeBody = z.object({ placeId: z.uuid() }).strict();
+const Id = z.uuid();
 
 /** Spellings are compared folded, so store them tidy: lower case, no "#", no doubles. */
 const tidyAliases = (list: string[]) => [...new Set(list.map((a) => a.replace(/^#/, '').toLowerCase().trim()).filter(Boolean))];
@@ -151,5 +157,107 @@ export class PlacesController {
       await this.audit.record(tx, { tenantId: actor.tenantId, userId: actor.id, ip }, { action: 'place.update', entity: 'place', entityId: id, before: { names: before.names, type: before.type, city: before.city, region: before.region, aliases: before.aliases, active: before.active }, after: { ...body, changed } });
       return { id };
     });
+  }
+
+  // ---------------------------------------------------------------- proposed places
+
+  /**
+   * Places found in collected content and waiting for a decision: pages from a site
+   * section marked as describing places. `suggestedSlug` is free at the time of asking.
+   */
+  @RequirePermission('places:manage')
+  @Get('proposals')
+  async proposals(@CurrentUser() actor: AuthUser) {
+    return this.database.withTenant(actor.tenantId, async (tx) => {
+      const rows = await tx
+        .select({ id: placeProposals.id, name: placeProposals.name, type: placeProposals.type, city: placeProposals.city, sourceUrl: placeProposals.sourceUrl, createdAt: placeProposals.createdAt })
+        .from(placeProposals)
+        .where(eq(placeProposals.status, 'proposed'))
+        .orderBy(asc(placeProposals.name))
+        .limit(500);
+      const taken = new Set((await tx.select({ slug: places.slug }).from(places)).map((p) => p.slug));
+      return {
+        items: rows.map((row) => {
+          const base = slugFor(row.name) || 'place';
+          let slug = base;
+          for (let n = 2; taken.has(slug); n++) slug = `${base.slice(0, 76)}-${n}`;
+          return { ...row, suggestedSlug: slug };
+        }),
+      };
+    });
+  }
+
+  /** The proposal becomes a place, the page it came from is linked to it, and items still waiting for review are linked again. */
+  @RequirePermission('places:manage')
+  @Post('proposals/:id/accept')
+  async accept(@CurrentUser() actor: AuthUser, @Param('id', new ZodPipe(Id)) id: string, @Body(new ZodPipe(AcceptBody)) body: z.infer<typeof AcceptBody>, @ClientIp() ip: string | undefined) {
+    try {
+      return await this.database.withTenant(actor.tenantId, async (tx) => {
+        const proposal = await this.openProposal(tx, id);
+        const [place] = await tx
+          .insert(places)
+          .values({ tenantId: actor.tenantId, slug: body.slug, names: body.names as Record<string, string>, type: body.type, city: body.city ?? null, region: body.region ?? null })
+          .returning({ id: places.id });
+        await tx.update(placeProposals).set({ status: 'accepted', placeId: place!.id, decidedBy: actor.id, decidedAt: new Date() }).where(eq(placeProposals.id, id));
+        await linkSourcePage(tx, proposal.sourceUrl, place!.id);
+        const relinked = await relink(tx);
+        await this.audit.record(tx, { tenantId: actor.tenantId, userId: actor.id, ip }, { action: 'place.proposal_accept', entity: 'place', entityId: place!.id, after: { slug: body.slug, names: body.names, type: body.type, from: proposal.sourceUrl } });
+        return { id: place!.id, relinked };
+      });
+    } catch (err) {
+      if (isUniqueViolation(err)) throw new ConflictException(`A place with the short name "${body.slug}" already exists`);
+      throw err;
+    }
+  }
+
+  /** The proposal is another name for a place the catalogue has: its name is kept as a spelling of that place. */
+  @RequirePermission('places:manage')
+  @Post('proposals/:id/merge')
+  async merge(@CurrentUser() actor: AuthUser, @Param('id', new ZodPipe(Id)) id: string, @Body(new ZodPipe(MergeBody)) body: z.infer<typeof MergeBody>, @ClientIp() ip: string | undefined) {
+    return this.database.withTenant(actor.tenantId, async (tx) => {
+      const proposal = await this.openProposal(tx, id);
+      const [place] = await tx.select().from(places).where(eq(places.id, body.placeId)).for('update');
+      if (!place) throw new NotFoundException('Place not found');
+      const spelling = proposal.name.toLowerCase().trim().slice(0, 80);
+      const known = placeKeys({ id: place.id, slug: place.slug, names: place.names, aliases: place.aliases, type: place.type });
+      if (!known.includes(fold(proposal.name)) && place.aliases.length < 30) {
+        await tx.update(places).set({ aliases: [...place.aliases, spelling] }).where(eq(places.id, place.id));
+      }
+      await tx.update(placeProposals).set({ status: 'merged', placeId: place.id, decidedBy: actor.id, decidedAt: new Date() }).where(eq(placeProposals.id, id));
+      await linkSourcePage(tx, proposal.sourceUrl, place.id);
+      const relinked = await relink(tx);
+      await this.audit.record(tx, { tenantId: actor.tenantId, userId: actor.id, ip }, { action: 'place.proposal_merge', entity: 'place', entityId: place.id, after: { name: proposal.name, from: proposal.sourceUrl } });
+      return { id: place.id, relinked };
+    });
+  }
+
+  /** Not a place we want. The page is never proposed again. */
+  @RequirePermission('places:manage')
+  @Post('proposals/:id/reject')
+  @HttpCode(204)
+  async reject(@CurrentUser() actor: AuthUser, @Param('id', new ZodPipe(Id)) id: string, @ClientIp() ip: string | undefined): Promise<void> {
+    await this.database.withTenant(actor.tenantId, async (tx) => {
+      const proposal = await this.openProposal(tx, id);
+      await tx.update(placeProposals).set({ status: 'rejected', decidedBy: actor.id, decidedAt: new Date() }).where(eq(placeProposals.id, id));
+      await this.audit.record(tx, { tenantId: actor.tenantId, userId: actor.id, ip }, { action: 'place.proposal_reject', entity: 'place_proposal', entityId: id, after: { name: proposal.name, from: proposal.sourceUrl } });
+    });
+  }
+
+  /** Link again the items still waiting for review, after places or spellings were edited by hand. */
+  @RequirePermission('places:manage')
+  @Post('relink')
+  @HttpCode(200)
+  async relinkWaiting(@CurrentUser() actor: AuthUser, @ClientIp() ip: string | undefined) {
+    return this.database.withTenant(actor.tenantId, async (tx) => {
+      const result = await relink(tx);
+      await this.audit.record(tx, { tenantId: actor.tenantId, userId: actor.id, ip }, { action: 'place.relink', entity: 'place', after: { ...result } });
+      return result;
+    });
+  }
+
+  private async openProposal(tx: Parameters<Parameters<Database['withTenant']>[1]>[0], id: string) {
+    const [proposal] = await tx.select().from(placeProposals).where(and(eq(placeProposals.id, id), eq(placeProposals.status, 'proposed'))).for('update');
+    if (!proposal) throw new NotFoundException('Proposal not found, or already decided');
+    return proposal;
   }
 }

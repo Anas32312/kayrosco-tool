@@ -8,6 +8,9 @@ import { TargetsService } from './targets.service.js';
 const Id = z.uuid();
 const Text = (max: number) => z.string().trim().max(max);
 
+/** For a site target whose pages each describe one place: the type of those places ("attraction", "city"). */
+const PlacesType = z.string().trim().min(2).max(40).nullish();
+
 const CreateBody = z
   .object({
     kind: z.enum(WATCH_TARGET_KINDS),
@@ -17,11 +20,12 @@ const CreateBody = z
     city: Text(120).nullish(),
     schedule: Text(10).nullish(),
     active: z.boolean().optional(),
+    placesType: PlacesType,
   })
   .strict();
 
 const UpdateBody = z
-  .object({ placeId: Id.nullish(), city: Text(120).nullish(), schedule: Text(10).nullish(), active: z.boolean().optional() })
+  .object({ placeId: Id.nullish(), city: Text(120).nullish(), schedule: Text(10).nullish(), active: z.boolean().optional(), placesType: PlacesType })
   .strict()
   .refine((v) => Object.values(v).some((x) => x !== undefined), { message: 'Nothing to change' });
 

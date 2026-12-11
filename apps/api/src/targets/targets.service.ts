@@ -8,6 +8,7 @@ import { parseCsv } from '../common/csv.js';
 import { isUniqueViolation } from '../common/db-errors.js';
 import { APP_CONFIG, type AppConfig } from '../config.js';
 import { Database } from '../db/database.js';
+import { proposeFromTarget } from '../places/proposals.js';
 import { RunQueue } from '../queue/run-queue.js';
 
 export interface TargetInput {
@@ -18,6 +19,7 @@ export interface TargetInput {
   city?: string | null | undefined;
   schedule?: string | null | undefined;
   active?: boolean | undefined;
+  placesType?: string | null | undefined;
 }
 
 export interface TargetPatch {
@@ -25,6 +27,7 @@ export interface TargetPatch {
   city?: string | null | undefined;
   schedule?: string | null | undefined;
   active?: boolean | undefined;
+  placesType?: string | null | undefined;
 }
 
 export interface TargetFilter {
@@ -89,6 +92,8 @@ export interface ImportResult {
   errors: { line: number; message: string }[];
 }
 
+const PLACES_TYPE_ONLY_SITES = 'Only a site target can be marked as a section of place pages';
+
 const columns = {
   id: watchTargets.id,
   kind: watchTargets.kind,
@@ -97,6 +102,7 @@ const columns = {
   placeId: watchTargets.placeId,
   city: watchTargets.city,
   schedule: watchTargets.schedule,
+  placesType: watchTargets.placesType,
   active: watchTargets.active,
   lastRunAt: watchTargets.lastRunAt,
   nextRunAt: watchTargets.nextRunAt,
@@ -162,12 +168,14 @@ export class TargetsService {
   async create(actor: AuthUser, input: TargetInput, ip: string | undefined) {
     const cleaned = cleanTarget(input);
     if (!cleaned.ok) throw new BadRequestException(cleaned.message);
+    const placesType = input.placesType?.trim() || null;
+    if (placesType && input.kind !== 'site') throw new BadRequestException(PLACES_TYPE_ONLY_SITES);
     try {
       return await this.database.withTenant(actor.tenantId, async (tx) => {
         if (input.placeId) await this.requirePlace(tx, input.placeId);
         const [created] = await tx
           .insert(watchTargets)
-          .values({ tenantId: actor.tenantId, ...cleaned.target, placeId: input.placeId ?? null, active: input.active ?? true })
+          .values({ tenantId: actor.tenantId, ...cleaned.target, placeId: input.placeId ?? null, active: input.active ?? true, placesType })
           .returning(columns);
         if (!created) throw new Error('target insert returned no row');
         await this.audit.record(tx, { tenantId: actor.tenantId, userId: actor.id, ip }, { action: 'target.create', entity: 'watch_target', entityId: created.id, after: created });
@@ -187,6 +195,8 @@ export class TargetsService {
         if (!cleaned.ok) throw new BadRequestException(cleaned.message);
       }
       if (patch.placeId) await this.requirePlace(tx, patch.placeId);
+      const placesType = patch.placesType === undefined ? undefined : patch.placesType?.trim() || null;
+      if (placesType && before.kind !== 'site') throw new BadRequestException(PLACES_TYPE_ONLY_SITES);
       const scheduleChanged = patch.schedule !== undefined && (patch.schedule?.trim() || null) !== before.schedule;
       let after;
       try {
@@ -197,6 +207,7 @@ export class TargetsService {
             ...(patch.city !== undefined && { city: patch.city?.trim() || null }),
             ...(patch.schedule !== undefined && { schedule: patch.schedule?.trim() || null }),
             ...(patch.active !== undefined && { active: patch.active }),
+            ...(placesType !== undefined && { placesType }),
             // A new schedule or a resumed target is due at the next scheduler tick.
             ...((scheduleChanged || (patch.active === true && !before.active)) && { nextRunAt: null }),
           })
@@ -207,8 +218,10 @@ export class TargetsService {
         throw err;
       }
       if (!after) throw new NotFoundException('Target not found');
+      // Just marked as a section of place pages: propose the places of what it already brought in.
+      const proposed = placesType && placesType !== before.placesType ? await proposeFromTarget(tx, actor.tenantId, id, placesType) : 0;
       await this.audit.record(tx, { tenantId: actor.tenantId, userId: actor.id, ip }, { action: 'target.update', entity: 'watch_target', entityId: id, before, after });
-      return { ...after, note: this.note(after.kind, after.source) };
+      return { ...after, note: this.note(after.kind, after.source), proposed };
     });
   }
 

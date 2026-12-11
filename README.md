@@ -19,6 +19,7 @@ Architecture" (4 Dec 2026). Decisions taken while building are in [docs/adr](doc
 | M8 | Security hardening: two-factor sign-in, security review with fixes, e-mail alerts over SMTP (off until configured) | Done (see docs/adr/0012-security-hardening.md) |
 | M9 | Open items closed: several worker processes, search by meaning, yearly Google place-ID check (off with Google), two-factor can be required | Done (see docs/adr/0013-open-items-closed.md) |
 | M10 | First real data: the free web connector run live against one real site, and the pipeline corrected for what real pages look like | Done for the web; YouTube waits for its key (see docs/adr/0014-first-real-data.md) |
+| M11 | Place catalogue: pages of a site's place sections are proposed as places for a person to accept, merge or reject; links are re-checked when the catalogue changes | Done (see docs/adr/0015-place-catalogue.md) |
 
 ## Zero spend (current rule)
 

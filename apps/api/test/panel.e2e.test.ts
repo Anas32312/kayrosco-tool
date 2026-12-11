@@ -2,7 +2,7 @@
  * The endpoints behind the panel's four M5 screens: watch targets, sources, review queue
  * and dashboard. Real Postgres, a stand-in for the job queue, no provider and no Redis.
  */
-import { auditLog, authors, collectionRuns, connectors, contentItems, contentSources, desc, enrichments, eq, moderationActions, places, tenants, watchTargets } from '@hub/db';
+import { auditLog, authors, collectionRuns, connectors, contentItems, contentSources, desc, enrichments, eq, moderationActions, placeProposals, places, tenants, watchTargets } from '@hub/db';
 import { TestFixtures, dbTestsEnabled, type TestTenant, type TestUser } from '@hub/db/testing';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -550,6 +550,92 @@ describe.skipIf(!dbTestsEnabled())('panel API', () => {
     expect((await http().patch(`/admin/places/${made.body.id}`).set(as(otherOwner)).send({ active: true })).status).toBe(404);
     expect((await http().get('/admin/places/manage').set(as(otherOwner))).body.items).toEqual([]);
     await fx.admin.db.delete(places).where(eq(places.id, made.body.id));
+  });
+
+  it('proposed places: pages of a place section are proposed, then accepted, merged or rejected by a person', async () => {
+    const site = 'https://turizmi.example.al';
+    const made = await http().post('/admin/targets').set(as(owner)).send({ kind: 'site', source: 'web', value: `${site}/atraksionet-sitemap.xml` });
+    expect(made.status).toBe(201);
+    expect(made.body.placesType).toBeNull();
+    // Only a site can be a section of place pages.
+    expect((await http().post('/admin/targets').set(as(owner)).send({ kind: 'hashtag', source: 'youtube', value: 'kalaja', placesType: 'attraction' })).status).toBe(400);
+
+    const page = (slug: string, title: string, text: string, over: Partial<typeof contentItems.$inferInsert> = {}) =>
+      ({ tenantId: tenant.id, type: 'article' as const, source: 'web' as const, externalId: `${site}/${slug}`, url: `${site}/${slug}`, title, text, status: 'in_review' as const, targetId: made.body.id, ...over });
+    const [berat] = await fx.admin.db.select().from(places).where(eq(places.slug, 'berat'));
+    await fx.admin.db.insert(contentItems).values([
+      page('xhamia-e-plumbit', 'Xhamia e Plumbit', 'Xhamia e Plumbit u ndërtua në shekullin e tetëmbëdhjetë.'),
+      page('kalaja', 'Kalaja e Beratit', 'Kalaja ngrihet mbi qytetin e Beratit dhe mbi lumin Osum.', { placeId: berat!.id, placeConfidence: 0.75, placeMethod: 'title' }),
+      page('qyteti-i-beratit', 'Qyteti i një mbi një dritareve', 'Një emër tjetër për qytetin.'),
+      page('lista', 'Dyqan suveniresh', 'Jo një vend.'),
+      // Named exactly like a place the catalogue has: nothing to propose.
+      page('ksamil', 'Ksamil', 'Plazhe dhe ishuj.'),
+      // An ordinary article that mentions the mosque, waiting for review, not linked yet.
+      { ...page('lajm', 'Restaurohet një monument', 'Punimet në Xhaminë e Plumbit përfundojnë këtë vit, njoftoi bashkia.'), targetId: null },
+    ]);
+
+    // Marking the target proposes the places of what it already brought in.
+    expect((await http().patch(`/admin/targets/${made.body.id}`).set(as(analyst)).send({ placesType: 'attraction' })).status).toBe(403);
+    const marked = await http().patch(`/admin/targets/${made.body.id}`).set(as(owner)).send({ placesType: 'attraction' });
+    expect(marked.body).toMatchObject({ placesType: 'attraction', proposed: 4 });
+
+    expect((await http().get('/admin/places/proposals').set(as(viewer))).status).toBe(403);
+    const open = async () => (await http().get('/admin/places/proposals').set(as(moderator))).body.items as { id: string; name: string; type: string; city: string | null; sourceUrl: string; suggestedSlug: string }[];
+    const listed = await open();
+    expect(listed.map((p) => p.name)).toEqual(['Dyqan suveniresh', 'Kalaja e Beratit', 'Qyteti i një mbi një dritareve', 'Xhamia e Plumbit']);
+    const byName = (name: string) => listed.find((p) => p.name === name)!;
+    expect(byName('Xhamia e Plumbit')).toMatchObject({ type: 'attraction', city: null, sourceUrl: `${site}/xhamia-e-plumbit`, suggestedSlug: 'xhamia-e-plumbit' });
+    // The page was linked to Berat when collected: the proposal carries the city.
+    expect(byName('Kalaja e Beratit')).toMatchObject({ city: 'Berat', suggestedSlug: 'kalaja-e-beratit' });
+
+    // Accept: a place is made, its own page belongs to it, and the waiting article that names it is linked.
+    const mosque = byName('Xhamia e Plumbit');
+    expect((await http().post(`/admin/places/proposals/${mosque.id}/accept`).set(as(moderator)).send({ slug: 'Bad Slug', names: { sq: mosque.name }, type: 'attraction' })).status).toBe(400);
+    expect((await http().post(`/admin/places/proposals/${mosque.id}/accept`).set(as(moderator)).send({ slug: 'berat', names: { sq: mosque.name }, type: 'attraction' })).status).toBe(409);
+    const accepted = await http().post(`/admin/places/proposals/${mosque.id}/accept`).set(as(moderator)).send({ slug: mosque.suggestedSlug, names: { sq: mosque.name, en: 'Lead Mosque' }, type: 'attraction', city: 'Shkodër' });
+    expect(accepted.status).toBe(201);
+    // Two waiting items gain a place: the article naming the mosque, and the page titled "Ksamil".
+    expect(accepted.body.relinked).toMatchObject({ linked: 2, changed: 0 });
+    const items = async () => fx.admin.db.select().from(contentItems).where(eq(contentItems.tenantId, tenant.id));
+    const item = async (slug: string) => (await items()).find((i) => i.url === `${site}/${slug}`)!;
+    expect(await item('xhamia-e-plumbit')).toMatchObject({ placeId: accepted.body.id, placeMethod: 'page', placeConfidence: 1 });
+    expect(await item('lajm')).toMatchObject({ placeId: accepted.body.id, placeMethod: 'text' });
+    expect((await audit('place.proposal_accept'))[0]).toMatchObject({ entityId: accepted.body.id, userId: moderator.id });
+    // Decided once.
+    expect((await http().post(`/admin/places/proposals/${mosque.id}/accept`).set(as(moderator)).send({ slug: 'again', names: { sq: 'Again' }, type: 'attraction' })).status).toBe(404);
+
+    // Merge: another name for a place we have. The name becomes a spelling of it.
+    const nickname = byName('Qyteti i një mbi një dritareve');
+    expect((await http().post(`/admin/places/proposals/${nickname.id}/merge`).set(as(moderator)).send({ placeId: accepted.body.id.replace(/.$/, '0') })).status).toBe(404);
+    expect((await http().post(`/admin/places/proposals/${nickname.id}/merge`).set(as(moderator)).send({ placeId: berat!.id })).status).toBe(201);
+    const [beratNow] = await fx.admin.db.select().from(places).where(eq(places.id, berat!.id));
+    expect(beratNow!.aliases).toContain('qyteti i një mbi një dritareve');
+    expect(await item('qyteti-i-beratit')).toMatchObject({ placeId: berat!.id, placeMethod: 'page' });
+
+    // Reject: gone from the list, and never proposed again.
+    expect((await http().post(`/admin/places/proposals/${byName('Dyqan suveniresh').id}/reject`).set(as(moderator))).status).toBe(204);
+    expect((await open()).map((p) => p.name)).toEqual(['Kalaja e Beratit']);
+    await http().patch(`/admin/targets/${made.body.id}`).set(as(owner)).send({ placesType: null });
+    expect((await http().patch(`/admin/targets/${made.body.id}`).set(as(owner)).send({ placesType: 'attraction' })).body.proposed).toBe(0);
+
+    // Re-check by hand after editing spellings: a moderator's own choice is never overwritten.
+    await fx.admin.db.update(contentItems).set({ placeId: berat!.id, placeMethod: 'moderator', placeConfidence: 1 }).where(eq(contentItems.url, `${site}/lajm`));
+    const again = await http().post('/admin/places/relink').set(as(moderator));
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ linked: 0, changed: 0 });
+    expect(await item('lajm')).toMatchObject({ placeId: berat!.id, placeMethod: 'moderator' });
+    expect((await http().post('/admin/places/relink').set(as(viewer))).status).toBe(403);
+
+    // Another tenant sees none of it.
+    expect((await http().get('/admin/places/proposals').set(as(otherOwner))).body.items).toEqual([]);
+    expect((await http().post(`/admin/places/proposals/${byName('Kalaja e Beratit').id}/reject`).set(as(otherOwner))).status).toBe(404);
+
+    await fx.admin.db.delete(contentItems).where(eq(contentItems.targetId, made.body.id));
+    await fx.admin.db.delete(contentItems).where(eq(contentItems.url, `${site}/lajm`));
+    await fx.admin.db.delete(placeProposals).where(eq(placeProposals.tenantId, tenant.id));
+    await fx.admin.db.delete(places).where(eq(places.id, accepted.body.id));
+    await fx.admin.db.update(places).set({ aliases: [] }).where(eq(places.id, berat!.id));
+    await fx.admin.db.delete(watchTargets).where(eq(watchTargets.id, made.body.id));
   });
 
   it('places: the picker list, per tenant', async () => {

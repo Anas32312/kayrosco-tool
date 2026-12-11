@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from 'react';
 import { useUser } from '@/components/shell';
-import { Badge, Button, Card, Dialog, Empty, Field, Input, Notice, PageHeader } from '@/components/ui';
+import { Badge, Button, Card, Dialog, Empty, Field, Input, Notice, PageHeader, Select } from '@/components/ui';
 import { api, errorText } from '@/lib/api';
 import { useLoad } from '@/lib/use-load';
 
@@ -22,6 +22,22 @@ interface Place {
   published: number;
   inReview: number;
 }
+
+interface Proposal {
+  id: string;
+  name: string;
+  type: string;
+  city: string | null;
+  sourceUrl: string;
+  suggestedSlug: string;
+}
+interface Relinked {
+  checked: number;
+  linked: number;
+  changed: number;
+}
+
+const relinkedText = (r: Relinked) => (r.linked + r.changed === 0 ? '' : ` ${r.linked + r.changed} waiting ${r.linked + r.changed === 1 ? 'item was' : 'items were'} linked to a place.`);
 
 const LANGS = [
   ['sq', 'Albanian'],
@@ -123,6 +139,104 @@ function PlaceDialog({ place, creating, onClose, onSaved }: { place: Place | und
   );
 }
 
+/** Accept a proposal as a new place, or say it is one the catalogue already has. */
+function ProposalDialog({ proposal, places, onClose, onDone }: { proposal: Proposal | undefined; places: Place[]; onClose: () => void; onDone: (text: string) => void }) {
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [same, setSame] = useState('');
+
+  async function run(work: () => Promise<string>) {
+    setBusy(true);
+    setError(undefined);
+    try {
+      onDone(await work());
+      onClose();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function accept(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!proposal) return;
+    const f = new FormData(event.currentTarget);
+    const text = (name: string) => String(f.get(name) ?? '').trim();
+    const names: Record<string, string> = { sq: text('name-sq') };
+    for (const [code] of LANGS) if (code !== 'sq' && text(`name-${code}`)) names[code] = text(`name-${code}`);
+    void run(async () => {
+      const res = await api<{ relinked: Relinked }>(`places/proposals/${proposal.id}/accept`, { method: 'POST', body: { slug: text('slug'), names, type: text('type'), city: text('city') || null, region: text('region') || null } });
+      return `${names.sq} is now a place.${relinkedText(res.relinked)}`;
+    });
+  }
+
+  return (
+    <Dialog open={!!proposal} onClose={onClose} title={proposal ? `Proposed place: ${proposal.name}` : 'Proposed place'} wide>
+      {proposal && (
+        <div key={proposal.id} className="space-y-4">
+          <p className="text-sm text-muted">
+            Found on{' '}
+            <a className="underline" href={proposal.sourceUrl} target="_blank" rel="noreferrer noopener">
+              {proposal.sourceUrl}
+            </a>
+          </p>
+          <form onSubmit={accept} className="space-y-3">
+            <Field label="Short name" hint="Lower-case letters, digits and hyphens. Websites use it in addresses, so it cannot be changed later.">
+              <Input name="slug" required pattern="[a-z0-9]+(-[a-z0-9]+)*" minLength={2} maxLength={80} defaultValue={proposal.suggestedSlug} />
+            </Field>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {LANGS.map(([code, label]) => (
+                <Field key={code} label={`Name in ${label}${code === 'sq' ? '' : ' (optional)'}`}>
+                  <Input name={`name-${code}`} required={code === 'sq'} maxLength={200} defaultValue={code === 'sq' ? proposal.name : ''} />
+                </Field>
+              ))}
+              <Field label="Type" hint="city, village, beach, attraction…">
+                <Input name="type" required minLength={2} maxLength={40} defaultValue={proposal.type} />
+              </Field>
+              <Field label="City (optional)">
+                <Input name="city" maxLength={120} defaultValue={proposal.city ?? ''} />
+              </Field>
+              <Field label="Region (optional)">
+                <Input name="region" maxLength={120} />
+              </Field>
+            </div>
+            <div className="flex justify-end">
+              <Button type="submit" variant="primary" disabled={busy}>Add as a new place</Button>
+            </div>
+          </form>
+          <div className="space-y-2 border-t border-line pt-3">
+            <Field label="Or: it is a place we already have" hint="Its name is kept as another spelling of that place, and its page is linked there.">
+              <Select aria-label="Existing place" value={same} onChange={(e) => setSame(e.target.value)}>
+                <option value="">Choose a place</option>
+                {places.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.names.en ?? p.names.sq}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <div className="flex justify-end">
+              <Button
+                disabled={busy || !same}
+                onClick={() =>
+                  void run(async () => {
+                    const res = await api<{ relinked: Relinked }>(`places/proposals/${proposal.id}/merge`, { method: 'POST', body: { placeId: same } });
+                    return `${proposal.name} is now another name for ${places.find((p) => p.id === same)?.names.sq ?? 'that place'}.${relinkedText(res.relinked)}`;
+                  })
+                }
+              >
+                Same place
+              </Button>
+            </div>
+          </div>
+          {error && <Notice tone="bad">{error}</Notice>}
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
 export default function PlacesPage() {
   const user = useUser();
   const allowed = user.can('places:manage');
@@ -131,6 +245,9 @@ export default function PlacesPage() {
   const [creating, setCreating] = useState(false);
   const [failure, setFailure] = useState<string>();
   const [q, setQ] = useState('');
+  const proposals = useLoad<{ items: Proposal[] }>(allowed ? 'places/proposals' : null);
+  const [deciding, setDeciding] = useState<Proposal>();
+  const [done, setDone] = useState<string>();
 
   if (!allowed) return <Notice tone="warn">Your role cannot manage places.</Notice>;
 
@@ -145,12 +262,59 @@ export default function PlacesPage() {
     }
   }
 
+  async function reject(proposal: Proposal) {
+    if (!window.confirm(`Not a place: ${proposal.name}? Its page will not be proposed again.`)) return;
+    setFailure(undefined);
+    setDone(undefined);
+    try {
+      await api(`places/proposals/${proposal.id}/reject`, { method: 'POST' });
+      await proposals.reload();
+    } catch (err) {
+      setFailure(errorText(err));
+    }
+  }
+
+  async function recheck() {
+    setFailure(undefined);
+    setDone(undefined);
+    try {
+      const res = await api<Relinked>('places/relink', { method: 'POST' });
+      setDone(`Checked ${res.checked} waiting ${res.checked === 1 ? 'item' : 'items'}.${relinkedText(res) || ' No link changed.'}`);
+      await reload();
+    } catch (err) {
+      setFailure(errorText(err));
+    }
+  }
+
   const needle = q.trim().toLowerCase();
   const shown = data?.items.filter((p) => !needle || [p.slug, ...Object.values(p.names), ...p.aliases, p.city ?? '', p.region ?? ''].some((v) => v.toLowerCase().includes(needle)));
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Places" description="The places content is linked to. Names, other spellings and hashtags decide what the pipeline recognises." actions={<Button variant="primary" onClick={() => setCreating(true)}>Add place</Button>} />
+      <PageHeader title="Places" description="The places content is linked to. Names, other spellings and hashtags decide what the pipeline recognises." actions={<><Button onClick={() => void recheck()} title="Link the items waiting for review again, after places or spellings changed">Re-check links</Button><Button variant="primary" onClick={() => setCreating(true)}>Add place</Button></>} />
+      {done && <Notice tone="good">{done}</Notice>}
+      {(proposals.data?.items.length ?? 0) > 0 && (
+        <Card className="space-y-3 p-4" role="region" aria-label="Proposed places">
+          <div>
+            <h2 className="font-medium">Proposed places ({proposals.data!.items.length})</h2>
+            <p className="text-sm text-muted">Found in pages collected from site sections marked as describing places. Nothing is used until you decide.</p>
+          </div>
+          <ul className="divide-y divide-line">
+            {proposals.data!.items.map((p) => (
+              <li key={p.id} className="flex flex-wrap items-center gap-2 py-2">
+                <span className="font-medium">{p.name}</span>
+                <Badge>{p.type}</Badge>
+                {p.city && <span className="text-sm text-muted">{p.city}</span>}
+                <a className="text-xs text-muted underline" href={p.sourceUrl} target="_blank" rel="noreferrer noopener">source page</a>
+                <span className="ml-auto flex gap-2">
+                  <Button size="sm" variant="primary" onClick={() => setDeciding(p)} aria-label={`Decide on ${p.name}`}>Decide</Button>
+                  <Button size="sm" variant="danger" onClick={() => void reject(p)} aria-label={`Reject ${p.name}`}>Not a place</Button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
       {(failure ?? error) && <Notice tone="bad">{failure ?? error}</Notice>}
       <Input aria-label="Filter places" placeholder="Filter by name, spelling or region" value={q} onChange={(e) => setQ(e.target.value)} className="max-w-sm" />
       {shown?.length === 0 && <Empty title="No places">{needle ? 'Nothing matches the filter.' : 'Add the first place.'}</Empty>}
@@ -176,6 +340,7 @@ export default function PlacesPage() {
           </Card>
         ))}
       </div>
+      <ProposalDialog proposal={deciding} places={data?.items.filter((p) => p.active) ?? []} onClose={() => setDeciding(undefined)} onDone={(text) => { setDone(text); void reload(); void proposals.reload(); }} />
       <PlaceDialog place={editing} creating={creating} onClose={() => { setEditing(undefined); setCreating(false); }} onSaved={() => void reload()} />
     </div>
   );

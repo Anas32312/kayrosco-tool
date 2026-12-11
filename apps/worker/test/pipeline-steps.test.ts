@@ -238,7 +238,7 @@ describe('place linking', () => {
 
   it('builds keys from every name, the slug and aliases, without accents', () => {
     expect(placeKeys(places[1]!)).toEqual(['sarande', 'saranda', 'sarandes', 'saranden']);
-    expect(placeKeys(places[3]!)).toEqual(['syri i kalter', 'blue eye']);
+    expect(placeKeys(places[3]!)).toEqual(['syri i kalter', 'blue eye', 'syrit te kalter', 'syrin e kalter']);
   });
 
   it('links by hashtag, title or text, with rising confidence when they agree', () => {
@@ -407,7 +407,11 @@ describe('Albanian place names in running text', () => {
     expect(albanianForms('Shkodër')).toEqual(['Shkodra', 'Shkodrës', 'Shkodrën']);
     expect(albanianForms('Berat')).toEqual(['Berati', 'Beratit', 'Beratin']);
     expect(albanianForms('Burrel')).toEqual(['Burreli', 'Burrelit', 'Burrelin']);
-    expect(albanianForms('Syri i Kaltër')).toEqual([]);
+    expect(albanianForms('Liqeni i Shkodrës')).toEqual(['Liqenit të Shkodrës', 'Liqenin e Shkodrës']);
+    expect(albanianForms('Kalaja e Beratit')).toEqual(['Kalasë së Beratit', 'Kalanë e Beratit']);
+    expect(albanianForms('Xhamia Mbret')).toEqual(['Xhamisë Mbret', 'Xhaminë Mbret']);
+    expect(albanianForms('Kisha e Shën Kollit')).toEqual(['Kishës së Shën Kollit', 'Kishën e Shën Kollit']);
+    expect(albanianForms('Blue Eye')).toEqual([]);
   });
 
   it('links a text that names the place only in an inflected form', () => {
@@ -415,6 +419,14 @@ describe('Albanian place names in running text', () => {
     expect(linkPlace({ title: 'Ishulli', text: 'Ishulli ndodhet aty ku lumi buron nga Liqeni i Shkodrës.', hashtags: [] }, places)).toMatchObject({ placeId: 'shkoder', method: 'text' });
     expect(linkPlace({ title: 'Kalaja e Beratit', text: 'Një kala mbi lumë.', hashtags: [] }, places)).toMatchObject({ placeId: 'berat', method: 'title' });
     expect(linkPlace({ title: 'Mali', text: 'Një mal larg qyteteve.', hashtags: [] }, places)).toBeUndefined();
+  });
+
+  it('a city inside the name of an airport, a university or an embassy is not a mention of the city', () => {
+    const places = [place('tirana', 'Tiranë')];
+    const lead = 'Agjencia zhvilloi një takim së bashku me një përfaqësues të';
+    expect(linkPlace({ title: 'Takim për turizmin', text: `${lead} Aeroportit Ndërkombëtar të Tiranës (TIA).`, hashtags: [] }, places)).toBeUndefined();
+    expect(linkPlace({ title: 'Meeting', text: 'The head of Tirana International Airport spoke first.', hashtags: [] }, [{ ...place('tirana', 'Tiranë'), names: { sq: 'Tiranë', en: 'Tirana' } }])).toBeUndefined();
+    expect(linkPlace({ title: 'Takim', text: `${lead} bashkisë, në qendër të Tiranës.`, hashtags: [] }, places)).toMatchObject({ placeId: 'tirana' });
   });
 
   it('a place named once, in passing, deep in a long article is not what the article is about', () => {

@@ -1,15 +1,8 @@
 /** Pure text helpers shared by the pipeline steps. No I/O. */
+import { fold } from '@hub/core';
 import { createHash } from 'node:crypto';
 
-/** Lower case, accents removed ("Sarandë" -> "sarande"), punctuation to spaces. */
-export function fold(text: string): string {
-  return text
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim();
-}
+export { fold };
 
 export function tokens(text: string): string[] {
   const folded = fold(text);

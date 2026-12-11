@@ -16,6 +16,7 @@ interface Target {
   placeId: string | null;
   city: string | null;
   schedule: string | null;
+  placesType: string | null;
   active: boolean;
   lastRunAt: string | null;
   nextRunAt: string | null;
@@ -43,8 +44,9 @@ const VALUE_HINT: Record<WatchTargetKind, string> = {
   hashtag: 'One word, with or without #, such as ksamil.',
   account: 'A channel or account handle.',
   place: 'No value: the place below is what is watched.',
-  site: 'A full address, such as https://example.al/blog',
+  site: 'A full address: the site (its news feed is followed), or one of its sitemaps (one section of it).',
 };
+const PLACES_HINT = 'For a section such as a site\u2019s attractions or cities. Each page is then proposed as a new place on the Places screen, for you to accept. Leave empty for news and articles.';
 const CSV_EXAMPLE = 'kind,source,value,city,place,schedule\nhashtag,youtube,ksamil,Ksamil,ksamil,\nkeyword,youtube,"Berat, old town",Berat,berat,1d\nsite,web,https://example.al/blog,,,';
 
 function displayValue(t: Target): string {
@@ -78,6 +80,7 @@ function AddDialog({ open, onClose, places, onAdded }: { open: boolean; onClose:
           placeId: String(form.get('placeId') ?? '') || null,
           city: String(form.get('city') ?? '') || null,
           schedule: String(form.get('schedule') ?? '') || null,
+          ...(kind === 'site' && { placesType: String(form.get('placesType') ?? '').trim() || null }),
         },
       });
       onAdded();
@@ -127,6 +130,11 @@ function AddDialog({ open, onClose, places, onAdded }: { open: boolean; onClose:
             ))}
           </Select>
         </Field>
+        {kind === 'site' ? (
+          <Field label="Each page describes one place, of type (optional)" hint={PLACES_HINT}>
+            <Input name="placesType" maxLength={40} placeholder="attraction" />
+          </Field>
+        ) : null}
         <div className="grid grid-cols-2 gap-3">
           <Field label="City (optional)" hint="Used for per-city frequency.">
             <Input name="city" maxLength={120} />
@@ -227,6 +235,7 @@ export default function TargetsPage() {
   const [q, setQ] = useState('');
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [marking, setMarking] = useState<Target>();
   const [message, setMessage] = useState<{ tone: 'good' | 'bad' | 'warn'; text: string }>();
   const [busyId, setBusyId] = useState<string>();
 
@@ -344,7 +353,7 @@ export default function TargetsPage() {
                     <div className="truncate font-medium" title={displayValue(t)}>
                       {displayValue(t)}
                     </div>
-                    <div className="text-xs text-muted">{t.kind}</div>
+                    <div className="text-xs text-muted">{t.kind}{t.placesType ? ` · its pages are proposed as places (${t.placesType})` : ''}</div>
                     {t.note ? <div className="mt-1 text-xs text-warn">{t.note}</div> : null}
                   </td>
                   <td className="px-3 py-2">{SOURCE_LABEL[t.source]}</td>
@@ -388,6 +397,13 @@ export default function TargetsPage() {
                       >
                         Run now
                       </Button>{' '}
+                      {t.kind === 'site' ? (
+                        <>
+                          <Button size="sm" disabled={busyId === t.id} onClick={() => setMarking(t)}>
+                            Place pages
+                          </Button>{' '}
+                        </>
+                      ) : null}
                       <Button
                         size="sm"
                         variant="danger"
@@ -410,6 +426,32 @@ export default function TargetsPage() {
       )}
       {data ? <p className="mt-2 text-xs text-muted">{items.length} targets</p> : null}
 
+      <Dialog open={!!marking} onClose={() => setMarking(undefined)} title="Pages that describe places">
+        <form
+          key={marking?.id ?? 'none'}
+          className="space-y-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const target = marking;
+            if (!target) return;
+            const placesType = String(new FormData(event.currentTarget).get('placesType') ?? '').trim() || null;
+            setMarking(undefined);
+            void act(target.id, async () => {
+              const res = await api<{ proposed: number }>(`targets/${target.id}`, { method: 'PATCH', body: { placesType } });
+              if (!placesType) return { tone: 'good' as const, text: `${displayValue(target)} is followed as ordinary articles again.` };
+              return { tone: 'good' as const, text: `Pages of ${displayValue(target)} are now proposed as places. ${res.proposed} proposed from what was already collected; see the Places screen.` };
+            });
+          }}
+        >
+          <Field label="Each page describes one place, of type" hint={PLACES_HINT}>
+            <Input name="placesType" maxLength={40} placeholder="attraction" defaultValue={marking?.placesType ?? ''} autoFocus />
+          </Field>
+          <div className="flex justify-end gap-2 pt-1">
+            <Button onClick={() => setMarking(undefined)}>Cancel</Button>
+            <Button type="submit" variant="primary">Save</Button>
+          </div>
+        </form>
+      </Dialog>
       <AddDialog open={adding} onClose={() => setAdding(false)} places={places.data?.items ?? []} onAdded={() => void reload()} />
       <ImportDialog open={importing} onClose={() => setImporting(false)} onImported={() => void reload()} />
     </>

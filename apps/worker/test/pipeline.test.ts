@@ -4,7 +4,7 @@
  * to the place, enriched and lands in the review queue.
  */
 import { FakeConnector, fakeClock } from '@hub/connectors/testing';
-import { authors, contentItems, contentSources, createDb, engagementSnapshots, enrichments, eq, places, sql, watchTargets, type DbHandle } from '@hub/db';
+import { authors, contentItems, contentSources, createDb, engagementSnapshots, enrichments, eq, places, sql, watchTargets, type DbHandle, placeProposals } from '@hub/db';
 import { TestFixtures, dbTestsEnabled, type TestTenant } from '@hub/db/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { processCollectJob } from '../src/collect.js';
@@ -219,6 +219,35 @@ describe.skipIf(!dbTestsEnabled())('pipeline', () => {
     const badKey = rawKey({ tenantId: tenant.id, source: 'web', externalId: 'https://blog.example.al/broken' });
     expect(await w.ingest('web', 'https://blog.example.al/broken', { url: 'https://blog.example.al/broken' })).toMatchObject({ status: 'skipped' });
     expect(w.raw.objects.has(badKey)).toBe(false);
+  });
+
+  it('pages from a section marked as place pages are proposed as places, once, unless the catalogue has the name', async () => {
+    const w = world();
+    const [section] = await fx.admin.db.insert(watchTargets).values({ tenantId: tenant.id, kind: 'site', source: 'web', value: 'https://turizmi.example.al/atraksionet-sitemap.xml', placesType: 'attraction' }).returning();
+    const proposals = () => fx.admin.db.select().from(placeProposals).where(eq(placeProposals.tenantId, tenant.id));
+    const page = (title: string, body: string) => ({ url: 'x', html: `<html><head><title>${title}</title></head><body><article><h1>${title}</h1><p>${body}</p></article></body></html>` });
+
+    const castle = 'https://turizmi.example.al/atraksionet/keshtjella-e-vjeter';
+    const created = await w.ingest('web', castle, { ...page('Kështjella e Vjetër', `Kështjella ngrihet mbi fshatin e Ksamilit dhe shihet nga deti. ${'Muret e saj janë ndërtuar me gurë të mëdhenj në periudha të ndryshme. '.repeat(4)}`), url: castle }, { targetId: section!.id });
+    expect(created).toMatchObject({ status: 'created', placeId: ksamilId });
+    expect(await item(castle)).toMatchObject({ targetId: section!.id });
+    expect(await proposals()).toMatchObject([{ name: 'Kështjella e Vjetër', type: 'attraction', city: 'Ksamil', sourceUrl: castle, status: 'proposed' }]);
+
+    // The catalogue already has a place by this name: nothing to propose.
+    const known = 'https://turizmi.example.al/atraksionet/ksamil';
+    await w.ingest('web', known, { ...page('Ksamil', `Fshati ka plazhe të vogla dhe katër ishuj përballë bregut. ${'Uji është i pastër dhe i qetë gjatë gjithë verës, sidomos në mëngjes. '.repeat(4)}`), url: known }, { targetId: section!.id });
+    expect(await proposals()).toHaveLength(1);
+
+    // A rejected proposal is not made again when the page is seen again.
+    await fx.admin.db.update(placeProposals).set({ status: 'rejected' }).where(eq(placeProposals.sourceUrl, castle));
+    await fx.admin.db.delete(contentItems).where(eq(contentItems.externalId, castle));
+    await w.ingest('web', castle, { ...page('Kështjella e Vjetër', `Kështjella ngrihet mbi fshatin e Ksamilit dhe shihet nga deti. ${'Muret e saj janë ndërtuar me gurë të mëdhenj në periudha të ndryshme. '.repeat(4)}`), url: castle }, { targetId: section!.id });
+    expect((await proposals()).map((p) => p.status)).toEqual(['rejected']);
+
+    // An ordinary site target proposes nothing.
+    const article = 'https://turizmi.example.al/lajme/nje-lajm';
+    await w.ingest('web', article, { ...page('Hapet sezoni i ri turistik', `Sezoni nis këtë javë në të gjithë bregdetin shqiptar. ${'Operatorët presin më shumë vizitorë se vitin e kaluar në çdo qytet. '.repeat(4)}`), url: article });
+    expect(await proposals()).toHaveLength(1);
   });
 
   it('a blocked author is never stored again', async () => {

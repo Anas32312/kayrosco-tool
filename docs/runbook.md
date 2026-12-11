@@ -39,6 +39,12 @@ Team → Sign-in security → choose "Owners and admins" or "Everyone" → Save 
 
 What is kept is our summary, the title, a link to the site's image and the link to the page. The fetched page is deleted once summarised.
 
+## Grow the place list from a website
+
+1. Add the site's section of place pages as a watch target of kind "site", with the address of that section's sitemap, and fill in "Each page describes one place, of type" (for example `attraction`). For a target that exists already: Watch targets → Place pages.
+2. After it has run, Places shows "Proposed places". For each: Decide → "Add as a new place" (check the short name, add names in other languages), or "Same place" when the catalogue already has it under another name, or "Not a place".
+3. Nothing is used until you decide. After each decision, items waiting for review are linked again; "Re-check links" does the same after you edit spellings by hand.
+
 ## More collection capacity
 
 `docker compose up -d --scale worker=3` runs three workers. They share quota, call pacing and circuit state through Redis, so the free YouTube quota and the per-site crawl rate hold for all of them together. Each worker needs about 0.5 GB more memory for the embedding model.

@@ -126,6 +126,34 @@ export const places = pgTable(
   ],
 );
 
+/**
+ * A place the catalogue might gain, found in collected content: a page from a site
+ * section marked as describing places. Nothing here is used for linking or shown to
+ * websites until a person accepts it (it becomes a place) or merges it into one.
+ */
+export const placeProposals = pgTable(
+  'place_proposals',
+  {
+    id: id(),
+    tenantId: tenantId(),
+    /** As the source wrote it, e.g. "Xhamia e Plumbit". */
+    name: text('name').notNull(),
+    type: text('type').notNull(),
+    /** The city the page was linked to when collected, if any. */
+    city: text('city'),
+    /** The page that describes the place. One proposal per page, ever: a rejected one is not proposed again. */
+    sourceUrl: text('source_url').notNull(),
+    /** proposed, accepted, merged, rejected */
+    status: text('status').notNull().default('proposed'),
+    /** The place it became or was merged into. */
+    placeId: uuid('place_id').references(() => places.id, { onDelete: 'set null' }),
+    decidedBy: uuid('decided_by').references(() => users.id, { onDelete: 'set null' }),
+    decidedAt: ts('decided_at'),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('place_proposals_source_unique').on(t.tenantId, t.sourceUrl), index('place_proposals_status_idx').on(t.tenantId, t.status)],
+);
+
 // ---------------------------------------------------------------- collection
 
 export const watchTargets = pgTable(
@@ -139,6 +167,12 @@ export const watchTargets = pgTable(
     value: text('value').notNull().default(''),
     placeId: uuid('place_id').references(() => places.id, { onDelete: 'cascade' }),
     city: text('city'),
+    /**
+     * Set on a site target whose pages each describe one place (a site's "attractions" or
+     * "cities" section): the type those places have. Each collected page is then proposed
+     * as a place for a person to accept. Null: the pages are ordinary articles.
+     */
+    placesType: text('places_type'),
     /** Own interval such as "30m", "6h" or "3d"; null means the default for the data type. */
     schedule: text('schedule'),
     active: boolean('active').notNull().default(true),
@@ -270,6 +304,8 @@ export const contentItems = pgTable(
     language: text('language'),
     publishedAt: ts('published_at'),
     authorId: uuid('author_id').references(() => authors.id, { onDelete: 'set null' }),
+    /** The watch target whose run first brought the item in. */
+    targetId: uuid('target_id').references(() => watchTargets.id, { onDelete: 'set null' }),
     placeId: uuid('place_id').references(() => places.id, { onDelete: 'set null' }),
     /** 0..1, how sure place linking is; null when no place was found. */
     placeConfidence: real('place_confidence'),

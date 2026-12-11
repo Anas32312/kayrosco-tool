@@ -5,7 +5,7 @@
  *
  * Needs the API on :4000, the panel on :3000 (PANEL_URL to change), the seeded owner
  * (SEED_OWNER_EMAIL / SEED_OWNER_PASSWORD in the root .env) and, for the review steps,
- * some items waiting (pnpm --filter @hub/worker demo:content). First run:
+ * some items waiting and three proposed places (pnpm --filter @hub/worker demo:content). First run:
  * npx playwright install chromium. Screenshots go to E2E_SHOTS (default: e2e/shots).
  */
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -263,6 +263,36 @@ try {
     await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
     await card.getByText(`Also: ${tag}beach`).waitFor();
     await shot('9-places');
+  });
+
+  await step('places: a proposed place is accepted, another is merged into a place, a third is rejected', async () => {
+    await nav('Places');
+    const proposed = page.getByRole('region', { name: 'Proposed places' });
+    await proposed.getByText('Demo Tower').waitFor();
+    // Accept as a new place.
+    await proposed.getByRole('button', { name: 'Decide on Demo Tower' }).click();
+    let dialog = page.getByRole('dialog');
+    await dialog.getByRole('link', { name: 'https://blog.example.al/demo-place-1' }).waitFor();
+    await dialog.getByLabel('Short name').fill(`e2e-p-${tag}`);
+    await dialog.getByLabel('Name in Albanian').fill(`Demo Tower ${tag}`);
+    await dialog.getByRole('button', { name: 'Add as a new place' }).click();
+    await page.getByText(`Demo Tower ${tag} is now a place.`).waitFor();
+    await page.getByRole('group', { name: `Demo Tower ${tag}` }).waitFor();
+    // Merge into the place added a moment ago.
+    await proposed.getByRole('button', { name: 'Decide on Demo Old Bridge' }).click();
+    dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Existing place').selectOption({ label: placeName });
+    await dialog.getByRole('button', { name: 'Same place' }).click();
+    await page.getByText(`Demo Old Bridge is now another name for ${placeName}.`).waitFor();
+    await page.getByRole('group', { name: placeName }).getByText('demo old bridge').waitFor();
+    await shot('9b-proposed-places');
+    // Reject the last one (the confirmation is accepted by the handler set earlier).
+    await proposed.getByRole('button', { name: 'Reject Demo Souvenir Shop' }).click();
+    await proposed.getByText('Demo Souvenir Shop').waitFor({ state: 'detached' });
+    await page.getByRole('button', { name: 'Re-check links' }).click();
+    await page.getByText(/Checked \d+ waiting items?\./).waitFor();
+    await page.getByRole('group', { name: `Demo Tower ${tag}` }).getByRole('button', { name: 'Hide' }).click();
+    await page.getByRole('group', { name: `Demo Tower ${tag}` }).getByText('hidden').waitFor();
   });
 
   await step('takedowns: record a request for the place, see the deadline, reject it', async () => {
