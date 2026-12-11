@@ -94,6 +94,8 @@ const SEARCH_PAGE_SIZE = 20;
 const SEARCH_MAX_RESULTS = 60;
 const BILLED_BUCKET = 'billed_calls';
 
+export type PlaceIdRefresh = { status: 'current' } | { status: 'changed'; id: string } | { status: 'obsolete' };
+
 export class GooglePlacesApiConnector implements Connector {
   readonly id = 'google_places.api';
   readonly source = 'google_places' as const;
@@ -192,6 +194,25 @@ export class GooglePlacesApiConnector implements Connector {
     const suffix = query.size ? `?${query}` : '';
     // The field mask is mandatory and may not contain spaces.
     return this.call(`places/${encodeURIComponent(placeId)}${suffix}`, { method: 'GET' }, fields.join(','), this.detailsCost(fields), ctx);
+  }
+
+  /**
+   * Asks Google whether a stored place ID is still the right one (Google recommends this
+   * for IDs older than 12 months). A Place Details call with the field mask "id" and
+   * nothing else, which Google does not charge for. See README, "Place IDs change".
+   */
+  async refreshPlaceId(placeId: string, ctx?: FetchContext): Promise<PlaceIdRefresh> {
+    let body: Record<string, unknown>;
+    try {
+      body = await this.placeDetails(placeId, ['id'], {}, ctx);
+    } catch (err) {
+      // Documented: NOT_FOUND means the ID is obsolete.
+      if (err instanceof ConnectorError && err.kind === 'not_found') return { status: 'obsolete' };
+      throw err;
+    }
+    const id = asString(body.id);
+    if (!id) throw new ConnectorError('transient', 'google_places.api placeDetails: the answer has no id');
+    return id === placeId ? { status: 'current' } : { status: 'changed', id };
   }
 
   async health(): Promise<HealthStatus> {

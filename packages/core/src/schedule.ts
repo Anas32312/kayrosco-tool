@@ -76,6 +76,8 @@ export interface TenantSettings {
   cityWeights?: Record<string, Partial<Record<Season, number>>>;
   /** Money caps for the whole tenant, in cents. */
   budget?: { dailyCents?: number; monthlyCents?: number };
+  /** Who must use two-factor sign-in. Absent means "none". See roles.ts, twoFactorRequired. */
+  requireTwoFactor?: 'none' | 'admins' | 'everyone';
 }
 
 export function cityKey(city: string): string {

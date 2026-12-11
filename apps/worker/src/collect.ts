@@ -37,6 +37,8 @@ export interface CollectDeps {
   connectors: Connector[];
   shared: SharedRouterState;
   storage?: StateStorage;
+  /** Keeps router state in step with other worker processes. */
+  sync?: { pull(): Promise<void>; push(): Promise<void> };
   metrics?: Metrics;
   now: () => number;
   sleep?: Sleep;
@@ -157,6 +159,9 @@ export async function processCollectJob(deps: CollectDeps, payload: CollectPaylo
       monthlyCents: row.monthlyBudgetCents ?? undefined,
     });
   }
+
+  // What other worker processes have used and learned since our last job.
+  await deps.sync?.pull();
 
   // The operator's rate limit from the panel. Limiters are shared by every tenant in
   // this process (one API key, one IP), so in v1 the last tenant's setting applies.
@@ -285,6 +290,7 @@ export async function processCollectJob(deps: CollectDeps, payload: CollectPaylo
   });
 
   if (deps.storage) await saveState(deps.shared, deps.storage);
+  await deps.sync?.push();
 
   const tenantBudget = budgets.level(tenantScope(tenantId));
   for (const a of result.attempts) {

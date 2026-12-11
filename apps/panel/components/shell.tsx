@@ -3,7 +3,7 @@
 import { can, type Permission } from '@hub/core';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { cn } from '@/lib/format';
 import type { SessionUser } from '@/lib/server';
 import { Button } from './ui';
@@ -33,6 +33,11 @@ export function Shell({ user, children }: { user: SessionUser; children: ReactNo
   const pathname = usePathname();
   const router = useRouter();
   const [leaving, setLeaving] = useState(false);
+  // Two-factor is required of this user and not set up yet: nothing else will answer, so go there.
+  const held = user.twoFactorSetupRequired === true;
+  useEffect(() => {
+    if (held && !pathname.startsWith('/account')) router.replace('/account');
+  }, [held, pathname, router]);
 
   async function signOut() {
     setLeaving(true);
@@ -50,7 +55,7 @@ export function Shell({ user, children }: { user: SessionUser; children: ReactNo
               Albania Content Hub
             </Link>
             <nav aria-label="Main" className="flex flex-wrap items-center gap-1">
-              {NAV.filter((item) => !item.permission || can(user.role, item.permission)).map((item) => {
+              {NAV.filter((item) => !held && (!item.permission || can(user.role, item.permission))).map((item) => {
                 const active = item.href === '/' ? pathname === '/' : pathname.startsWith(item.href);
                 return (
                   <Link
@@ -74,7 +79,7 @@ export function Shell({ user, children }: { user: SessionUser; children: ReactNo
             </div>
           </div>
         </header>
-        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6">{children}</main>
+        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6">{held && !pathname.startsWith('/account') ? null : children}</main>
       </div>
     </UserContext.Provider>
   );

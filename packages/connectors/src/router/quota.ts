@@ -14,6 +14,12 @@ export class QuotaTracker {
   /** key -> { day, used } */
   private readonly used = new Map<string, { day: string; used: number }>();
 
+  /**
+   * Told about every change, so use can be published to other worker processes at once.
+   * `added` is the units just used; `exhausted` means the provider said the quota is gone.
+   */
+  onChange: ((change: { key: string; day: string; added: number; used: number; exhausted: boolean }) => void) | undefined;
+
   constructor(private readonly now: () => number = Date.now) {}
 
   private key(connectorId: string, bucket: string): string {
@@ -46,7 +52,10 @@ export class QuotaTracker {
       const key = this.key(connectorId, q.bucket);
       const limit = this.limits.get(key);
       if (!limit) continue;
-      this.used.set(key, { day: dayInZone(this.now(), limit.resetTimeZone), used: this.usedToday(key, limit) + q.units });
+      const day = dayInZone(this.now(), limit.resetTimeZone);
+      const used = this.usedToday(key, limit) + q.units;
+      this.used.set(key, { day, used });
+      this.onChange?.({ key, day, added: q.units, used, exhausted: false });
     }
   }
 
@@ -58,12 +67,26 @@ export class QuotaTracker {
     for (const [key, entry] of Object.entries(used)) this.used.set(key, entry);
   }
 
+  /**
+   * What other worker processes have used. Never lowers a count: for the same day the
+   * larger number wins, and a newer day replaces an older one.
+   */
+  merge(used: Record<string, { day: string; used: number }>): void {
+    for (const [key, entry] of Object.entries(used)) {
+      const mine = this.used.get(key);
+      if (!mine || entry.day > mine.day || (entry.day === mine.day && entry.used > mine.used)) this.used.set(key, entry);
+    }
+  }
+
   /** The provider said the quota is gone (our count can drift): zero it until the reset. */
   markExhausted(connectorId: string, buckets: readonly string[]): void {
     for (const bucket of buckets) {
       const key = this.key(connectorId, bucket);
       const limit = this.limits.get(key);
-      if (limit) this.used.set(key, { day: dayInZone(this.now(), limit.resetTimeZone), used: limit.perDay });
+      if (!limit) continue;
+      const day = dayInZone(this.now(), limit.resetTimeZone);
+      this.used.set(key, { day, used: limit.perDay });
+      this.onChange?.({ key, day, added: 0, used: limit.perDay, exhausted: true });
     }
   }
 }

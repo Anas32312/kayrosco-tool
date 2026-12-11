@@ -4,12 +4,14 @@
  */
 import { apiKeys, authors, contentItems, contentSources, engagementSnapshots, enrichments, eq, places, takedownRequests, webhookDeliveries } from '@hub/db';
 import { TestFixtures, dbTestsEnabled, type TestTenant, type TestUser } from '@hub/db/testing';
-import type { INestApplication } from '@nestjs/common';
+import { ServiceUnavailableException, type INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { openApiDocument } from '../src/v1/openapi.js';
+import { QueryEmbedder } from '../src/v1/query-embedder.js';
+import { HashEmbedder, processEmbedJob } from '../../worker/src/pipeline/embeddings.js';
 
 describe.skipIf(!dbTestsEnabled())('content API', () => {
   let app: INestApplication;
@@ -24,6 +26,8 @@ describe.skipIf(!dbTestsEnabled())('content API', () => {
   let key: string;
   let otherKey: string;
 
+  const hash = new HashEmbedder();
+  let embedderDown = false;
   const http = () => request(app.getHttpServer());
   const as = (u: TestUser) => ({ Authorization: `Bearer ${tokens.get(u.id)!}` });
   const api = (path: string, k = key) => http().get(path).set('X-API-Key', k);
@@ -58,7 +62,19 @@ describe.skipIf(!dbTestsEnabled())('content API', () => {
 
     delete process.env.PAID_SERVICES_ENABLED;
     process.env.WEBHOOK_ALLOW_PRIVATE = 'true';
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    // The worker's own embedding job, called directly instead of through Redis. The hash
+    // embedder stands in for the model: it needs no download and is deterministic.
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(QueryEmbedder)
+      .useValue({
+        embed: async (text: string) => {
+          if (embedderDown) throw new ServiceUnavailableException('Meaning-based search is not available right now');
+          const result = await processEmbedJob(hash, { text });
+          if (!result.model) throw new Error('unexpected');
+          return result;
+        },
+      })
+      .compile();
     app = moduleRef.createNestApplication();
     await app.init();
     for (const u of [owner, moderator, viewer, otherOwner]) {
@@ -220,6 +236,85 @@ describe.skipIf(!dbTestsEnabled())('content API', () => {
       expect((await api('/v1/search?q=a')).status).toBe(400);
     });
 
+    describe('search by meaning', () => {
+      const embedded = async (externalId: string, text: string, over: Partial<typeof contentItems.$inferInsert> = {}, model = hash.model, tenantId = tenant.id) => {
+        const item = await newItem(externalId, { status: 'published', title: text, hashtags: [], ...over }, tenantId);
+        const [vector] = await hash.embed([text]);
+        await fx.admin.db.insert(enrichments).values({ tenantId, contentItemId: item.id, model: 'fake', version: '1', language: 'en', summaries: {}, embedding: vector!, embeddingModel: model });
+        return item.id;
+      };
+      let beach: string, beach2: string, castle: string;
+
+      it('orders approved items by closeness, with a score; nothing unapproved, from another model or another tenant', async () => {
+        beach = await embedded('m-beach', 'calm shallow beach for swimming with children in ksamil');
+        beach2 = await embedded('m-beach2', 'swimming at the beach in ksamil with children');
+        castle = await embedded('m-castle', 'the old castle above the town of berat');
+        await embedded('m-hidden', 'calm shallow beach for swimming with children', { status: 'in_review' });
+        await embedded('m-oldmodel', 'calm shallow beach for swimming with children', {}, 'some-older-model');
+        await embedded('m-other', 'calm shallow beach for swimming with children', {}, hash.model, other.id);
+
+        const res = await api('/v1/search?mode=semantic&q=' + encodeURIComponent('beach for swimming with children'));
+        expect(res.status).toBe(200);
+        expect(res.body).toMatchObject({ mode: 'semantic', model: hash.model, total: 3, limit: 20, offset: 0 });
+        const ids = res.body.items.map((i: { id: string }) => i.id);
+        expect(new Set(ids.slice(0, 2))).toEqual(new Set([beach, beach2]));
+        expect(ids[2]).toBe(castle);
+        const scores = res.body.items.map((i: { score: number }) => i.score);
+        expect(scores[0]).toBeGreaterThan(0.5);
+        expect(scores[0]).toBeGreaterThanOrEqual(scores[1]);
+        expect(scores[1]).toBeGreaterThan(scores[2]);
+        // The same public shape as everywhere else.
+        expect(res.body.items[0]).toMatchObject({ title: expect.any(String), url: expect.stringMatching(/^https:/), source: 'youtube' });
+        expect(res.headers['cache-control']).toMatch(/private/);
+      });
+
+      it('minScore cuts weak matches; paging keeps the total', async () => {
+        const q = '/v1/search?mode=semantic&q=' + encodeURIComponent('beach for swimming with children');
+        const strong = await api(`${q}&minScore=0.4`);
+        expect(strong.body.items.map((i: { id: string }) => i.id).sort()).toEqual([beach, beach2].sort());
+        expect(strong.body.total).toBe(2);
+        const page2 = await api(`${q}&limit=2&offset=2`);
+        expect(page2.body.items.map((i: { id: string }) => i.id)).toEqual([castle]);
+        expect(page2.body.total).toBe(3);
+        expect((await api(`${q}&limit=2&offset=40`)).body).toMatchObject({ items: [], total: 3 });
+        expect((await api(`${q}&minScore=2`)).status).toBe(400);
+        expect((await api('/v1/search?mode=fuzzy&q=beach')).status).toBe(400);
+      });
+
+      it('answers 503 when the embedding worker is away, while text search still works', async () => {
+        embedderDown = true;
+        try {
+          const res = await api('/v1/search?mode=semantic&q=beach+swimming');
+          expect(res.status).toBe(503);
+          expect((await api('/v1/search?q=swimming')).status).toBe(200);
+        } finally {
+          embedderDown = false;
+        }
+      });
+
+      it('similar: the closest approved items to one item, without the item itself', async () => {
+        const res = await api(`/v1/content/${beach}/similar?limit=2`);
+        expect(res.status).toBe(200);
+        expect(res.body).toMatchObject({ id: beach, model: hash.model, total: 2, limit: 2 });
+        expect(res.body.items.map((i: { id: string }) => i.id)).toEqual([beach2, castle]);
+        expect(res.body.items[0].score).toBeGreaterThan(res.body.items[1].score);
+        // It works while the embedding worker is away: both vectors are already stored.
+        embedderDown = true;
+        expect((await api(`/v1/content/${beach}/similar`)).status).toBe(200);
+        embedderDown = false;
+      });
+
+      it('similar: an item without a vector has no neighbours; unknown, unapproved and foreign items are 404', async () => {
+        const plain = await newItem('m-plain', { status: 'published' });
+        expect((await api(`/v1/content/${plain.id}/similar`)).body).toMatchObject({ items: [], total: 0, model: null });
+        const waiting = await newItem('m-waiting', { status: 'in_review' });
+        expect((await api(`/v1/content/${waiting.id}/similar`)).status).toBe(404);
+        expect((await api('/v1/content/00000000-0000-4000-8000-000000000000/similar')).status).toBe(404);
+        expect((await api(`/v1/content/${beach}/similar`, otherKey)).status).toBe(404);
+        expect((await api('/v1/content/not-an-id/similar')).status).toBe(400);
+      });
+    });
+
     it('unknown place is 404', async () => {
       expect((await api('/v1/places/nowhere/content')).status).toBe(404);
     });
@@ -244,7 +339,11 @@ describe.skipIf(!dbTestsEnabled())('content API', () => {
       const mine = await api('/v1/content?limit=100');
       expect(mine.body.items.map((i: { id: string }) => i.id)).not.toContain(theirs.id);
       const theirsApi = await api('/v1/content?limit=100', otherKey);
-      expect(theirsApi.body.items.map((i: { id: string }) => i.id)).toEqual([theirs.id]);
+      const theirIds = theirsApi.body.items.map((i: { id: string }) => i.id);
+      expect(theirIds).toContain(theirs.id);
+      // Everything they see is theirs (they also own one item from the search-by-meaning tests).
+      const owners = await fx.admin.db.select({ id: contentItems.id, tenantId: contentItems.tenantId }).from(contentItems).where(eq(contentItems.tenantId, other.id));
+      expect(new Set(theirIds)).toEqual(new Set(owners.map((o) => o.id)));
       expect((await api('/v1/places/ksamil/content', otherKey)).body.items).toEqual([]);
       expect((await api('/v1/places', otherKey)).body.items.map((p: { name: { en: string } }) => p.name.en)).toEqual(['Other Ksamil']);
     });

@@ -1,5 +1,6 @@
-import { eq, users, verifyPassword, type Tx } from '@hub/db';
-import { BadRequestException, ConflictException, Inject, Injectable, UnauthorizedException } from '@nestjs/common';
+import { twoFactorRequired, type TwoFactorRule } from '@hub/core';
+import { eq, sql, tenants, users, verifyPassword, type Tx } from '@hub/db';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, UnauthorizedException } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service.js';
 import { APP_CONFIG, type AppConfig } from '../config.js';
 import { Database } from '../db/database.js';
@@ -12,8 +13,10 @@ export const TOTP_ISSUER = 'Albania Content Hub';
 export type SecondFactor = { ok: true; method: 'totp' | 'recovery'; recoveryCodesLeft: number } | { ok: false };
 
 /**
- * Two-factor sign-in with an authenticator app. Opt-in per user; an admin can switch it
- * off for someone who lost their phone (users screen), which is written to the audit log.
+ * Two-factor sign-in with an authenticator app. Opt-in per user unless the owner requires
+ * it (for owners and admins, or for everyone). An admin can switch it off for someone who
+ * lost their phone (users screen), which is written to the audit log; where it is
+ * required, that person then has to set it up again before reaching anything else.
  */
 @Injectable()
 export class TwoFactorService {
@@ -30,10 +33,48 @@ export class TwoFactorService {
     this.box = new SecretBox(config.jwtSecret);
   }
 
+  /** Who must use two-factor, and how many users would be affected. */
+  async policy(actor: AuthUser) {
+    return this.database.withTenant(actor.tenantId, async (tx) => {
+      const [tenant] = await tx.select({ settings: tenants.settings }).from(tenants).where(eq(tenants.id, actor.tenantId));
+      const counts = await tx.execute<{ role: AuthUser['role']; total: number; enrolled: number }>(
+        sql`select role, count(*)::int as total, (count(*) filter (where totp_enabled_at is not null))::int as enrolled from users where active group by role`,
+      );
+      const rule: TwoFactorRule = tenant?.settings.requireTwoFactor ?? 'none';
+      const active = counts.rows.reduce((n, r) => n + r.total, 0);
+      const enrolled = counts.rows.reduce((n, r) => n + r.enrolled, 0);
+      // Users the current rule obliges who have not set it up: they are held at their account page.
+      const waiting = counts.rows.reduce((n, r) => n + (twoFactorRequired(rule, r.role) ? r.total - r.enrolled : 0), 0);
+      return { requireTwoFactor: rule, activeUsers: active, enrolledUsers: enrolled, waitingUsers: waiting };
+    });
+  }
+
+  /**
+   * Owners only. To require it of others you must use it yourself: that way at least one
+   * person who can manage users is certain to get in afterwards.
+   */
+  async setPolicy(actor: AuthUser, rule: TwoFactorRule, ip: string | undefined) {
+    if (actor.role !== 'owner') throw new ForbiddenException('Only an owner can change who must use two-factor sign-in');
+    await this.database.withTenant(actor.tenantId, async (tx) => {
+      const [row] = await tx.select({ settings: tenants.settings }).from(tenants).where(eq(tenants.id, actor.tenantId)).for('update');
+      if (!row) throw new ForbiddenException('Tenant not found');
+      const before: TwoFactorRule = row.settings.requireTwoFactor ?? 'none';
+      if (before === rule) return;
+      if (rule !== 'none') {
+        const [me] = await tx.select({ enabledAt: users.totpEnabledAt }).from(users).where(eq(users.id, actor.id));
+        if (!me?.enabledAt) throw new BadRequestException('Switch two-factor sign-in on for your own account first (Account), then require it of others');
+      }
+      await tx.update(tenants).set({ settings: { ...row.settings, requireTwoFactor: rule } }).where(eq(tenants.id, actor.tenantId));
+      await this.audit.record(tx, { tenantId: actor.tenantId, userId: actor.id, ip }, { action: 'auth.2fa_policy', entity: 'tenant', entityId: actor.tenantId, before: { requireTwoFactor: before }, after: { requireTwoFactor: rule } });
+    });
+    return this.policy(actor);
+  }
+
   async status(actor: AuthUser) {
     return this.database.withTenant(actor.tenantId, async (tx) => {
       const [row] = await tx.select({ enabledAt: users.totpEnabledAt, recovery: users.totpRecoveryHashes }).from(users).where(eq(users.id, actor.id));
-      return { enabled: !!row?.enabledAt, enabledAt: row?.enabledAt ?? null, recoveryCodesLeft: row?.enabledAt ? row.recovery.length : 0 };
+      const [tenant] = await tx.select({ settings: tenants.settings }).from(tenants).where(eq(tenants.id, actor.tenantId));
+      return { enabled: !!row?.enabledAt, enabledAt: row?.enabledAt ?? null, recoveryCodesLeft: row?.enabledAt ? row.recovery.length : 0, required: twoFactorRequired(tenant?.settings.requireTwoFactor, actor.role) };
     });
   }
 
@@ -76,6 +117,8 @@ export class TwoFactorService {
       const row = await this.lock(tx, actor.id);
       await this.checkPassword(actor, password, row.passwordHash);
       if (!row.totpEnabledAt) throw new ConflictException('Two-factor sign-in is not on');
+      const [tenant] = await tx.select({ settings: tenants.settings }).from(tenants).where(eq(tenants.id, actor.tenantId));
+      if (twoFactorRequired(tenant?.settings.requireTwoFactor, actor.role)) throw new ForbiddenException('Two-factor sign-in is required for your role and cannot be switched off');
       const result = await this.check(tx, row, code);
       if (!result.ok) {
         this.throttle.recordFailure(this.throttleKey(actor.id));

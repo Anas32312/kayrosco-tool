@@ -364,6 +364,14 @@ try {
     await usersSection.getByText(tempEmail).waitFor();
   });
 
+  await step('team: the sign-in security rule is shown; requiring two-factor without having it yourself is refused', async () => {
+    const security = page.locator('section', { has: page.getByRole('heading', { name: 'Sign-in security' }) });
+    await security.getByText(/active users have two-factor sign-in on/).waitFor();
+    await security.locator('select[name="rule"]').selectOption('everyone');
+    await security.getByRole('button', { name: 'Save rule' }).click();
+    await security.getByText(/your own account first/).waitFor();
+  });
+
   await step('two-factor: set up with the password, scan/enter the key, switch on, get recovery codes once', async () => {
     await other.goto(`${base}/login`);
     await other.getByLabel('E-mail').fill(tempEmail);

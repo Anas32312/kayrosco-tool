@@ -536,6 +536,16 @@ describe.skipIf(!dbTestsEnabled())('panel API', () => {
     expect(await listed()).toMatchObject({ active: false });
     expect((await audit('place.update')).length).toBeGreaterThanOrEqual(2);
 
+    // The Google place ID: stored with the day it was entered; a malformed one is refused; it can be cleared.
+    expect((await listed()).googlePlaceId).toBeNull();
+    expect((await http().patch(`/admin/places/${made.body.id}`).set(as(moderator)).send({ googlePlaceId: 'not a place id!' })).status).toBe(400);
+    expect((await http().patch(`/admin/places/${made.body.id}`).set(as(moderator)).send({ googlePlaceId: 'ChIJ05IRjKHxEQ0RJLV_5NLdK2w' })).status).toBe(200);
+    const withId = await listed();
+    expect(withId.googlePlaceId).toBe('ChIJ05IRjKHxEQ0RJLV_5NLdK2w');
+    expect(Date.now() - Date.parse(withId.googlePlaceIdCheckedAt)).toBeLessThan(60_000);
+    expect((await http().patch(`/admin/places/${made.body.id}`).set(as(moderator)).send({ googlePlaceId: null })).status).toBe(200);
+    expect(await listed()).toMatchObject({ googlePlaceId: null, googlePlaceIdCheckedAt: null });
+
     // Another tenant can neither see nor change it.
     expect((await http().patch(`/admin/places/${made.body.id}`).set(as(otherOwner)).send({ active: true })).status).toBe(404);
     expect((await http().get('/admin/places/manage').set(as(otherOwner))).body.items).toEqual([]);

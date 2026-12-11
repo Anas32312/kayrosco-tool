@@ -3,6 +3,9 @@ import { alertChannels, alertState, collectionRuns, connectors, contentItems, cr
 import { TestFixtures, dbTestsEnabled, type TestTenant } from '@hub/db/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runAlertTick } from '../src/alerts.js';
+import { PLACE_ID_MAX_AGE_MS, runPlaceIdRefreshTick } from '../src/place-ids.js';
+import { ConnectorError, type PlaceIdRefresh } from '@hub/connectors';
+import { auditLog } from '@hub/db';
 import { InMemoryRawStore } from '../src/pipeline/raw-store.js';
 import { runPurgeTick } from '../src/purge.js';
 import { backoffMs, MAX_ATTEMPTS, refuseReason, runWebhookTick, sign } from '../src/webhooks.js';
@@ -218,6 +221,86 @@ describe.skipIf(!dbTestsEnabled())('M6 jobs', () => {
       const res = await runAlertTick({ db: app.db, now: () => now, send: async () => ({ ok: false, error: 'down' }), onlyTenants: [tenant.id] });
       expect(res.sent).toBe(0);
       expect(await fx.admin.db.select().from(alertState).where(eq(alertState.tenantId, tenant.id))).toHaveLength(0);
+    });
+  });
+
+  describe('yearly check of Google place IDs', () => {
+    const DAY = 24 * 3_600_000;
+    const add = async (slug: string, googlePlaceId: string | null, checkedDaysAgo: number | null) => {
+      const [row] = await fx.admin.db
+        .insert(places)
+        .values({ tenantId: tenant.id, slug, names: { sq: slug }, type: 'beach', googlePlaceId, googlePlaceIdCheckedAt: checkedDaysAgo === null ? null : new Date(T0 - checkedDaysAgo * DAY) })
+        .returning({ id: places.id });
+      return row!.id;
+    };
+    const read = async (id: string) => (await fx.admin.db.select().from(places).where(eq(places.id, id)))[0]!;
+    const refresher = (answers: Record<string, PlaceIdRefresh | Error>) => {
+      const asked: string[] = [];
+      return { asked, refreshPlaceId: async (id: string) => {
+        asked.push(id);
+        const a = answers[id] ?? { status: 'current' as const };
+        if (a instanceof Error) throw a;
+        return a;
+      } };
+    };
+    const tick = (r: ReturnType<typeof refresher> | undefined, over: object = {}) => runPlaceIdRefreshTick({ db: app.db, refresher: r, now: () => T0, onlyTenants: [tenant.id], ...over });
+
+    it('does nothing at all while Google is switched off', async () => {
+      const old = await add('pid-off', 'ChIJold_off_0001', 400);
+      expect(await tick(undefined)).toEqual({ checked: 0, changed: 0, obsolete: 0, failed: 0, skipped: 'google_off' });
+      expect((await read(old)).googlePlaceId).toBe('ChIJold_off_0001');
+      await fx.admin.db.delete(places).where(eq(places.id, old));
+    });
+
+    it('asks only about IDs older than 11 months or of unknown age; keeps, replaces or clears them, and writes it down', async () => {
+      const fresh = await add('pid-fresh', 'ChIJfresh_000001', 30);
+      const same = await add('pid-same', 'ChIJsame_0000001', 340);
+      const unknown = await add('pid-unknown', 'ChIJunknown_0001', null);
+      const moved = await add('pid-moved', 'ChIJmoved_000001', 400);
+      const gone = await add('pid-gone', 'ChIJgone_0000001', 500);
+      const none = await add('pid-none', null, null);
+
+      const r = refresher({ ChIJmoved_000001: { status: 'changed', id: 'ChIJmoved_NEW001' }, ChIJgone_0000001: { status: 'obsolete' } });
+      expect(await tick(r)).toEqual({ checked: 4, changed: 1, obsolete: 1, failed: 0 });
+      expect(r.asked.sort()).toEqual(['ChIJgone_0000001', 'ChIJmoved_000001', 'ChIJsame_0000001', 'ChIJunknown_0001']);
+
+      expect(await read(fresh)).toMatchObject({ googlePlaceId: 'ChIJfresh_000001', googlePlaceIdCheckedAt: new Date(T0 - 30 * DAY) });
+      expect(await read(same)).toMatchObject({ googlePlaceId: 'ChIJsame_0000001', googlePlaceIdCheckedAt: new Date(T0) });
+      expect(await read(unknown)).toMatchObject({ googlePlaceId: 'ChIJunknown_0001', googlePlaceIdCheckedAt: new Date(T0) });
+      expect(await read(moved)).toMatchObject({ googlePlaceId: 'ChIJmoved_NEW001', googlePlaceIdCheckedAt: new Date(T0) });
+      expect(await read(gone)).toMatchObject({ googlePlaceId: null, googlePlaceIdCheckedAt: null });
+      expect((await read(none)).googlePlaceId).toBeNull();
+
+      const log = (await fx.admin.db.select().from(auditLog).where(eq(auditLog.tenantId, tenant.id))).filter((a) => a.action.startsWith('place.google_id'));
+      expect(log.map((a) => [a.action, a.entityId, a.userId]).sort()).toEqual([['place.google_id_changed', moved, null], ['place.google_id_obsolete', gone, null]].sort());
+      expect(log.find((a) => a.entityId === moved)).toMatchObject({ before: { googlePlaceId: 'ChIJmoved_000001' }, after: expect.objectContaining({ googlePlaceId: 'ChIJmoved_NEW001' }) });
+
+      // Everything is fresh now: the next run asks Google nothing.
+      const again = refresher({});
+      expect(await tick(again)).toEqual({ checked: 0, changed: 0, obsolete: 0, failed: 0 });
+      expect(again.asked).toEqual([]);
+      expect(PLACE_ID_MAX_AGE_MS).toBeLessThan(365 * DAY);
+    });
+
+    it('one failing place does not stop the rest; a bad key or "paid services off" stops the run and changes nothing', async () => {
+      const a = await add('pid-err-a', 'ChIJerr_a_000001', 400);
+      const b = await add('pid-err-b', 'ChIJerr_b_000001', 399);
+      const flaky = refresher({ ChIJerr_a_000001: new ConnectorError('transient', 'HTTP 500') });
+      expect(await tick(flaky)).toEqual({ checked: 1, changed: 0, obsolete: 0, failed: 1 });
+      expect((await read(a)).googlePlaceIdCheckedAt).toEqual(new Date(T0 - 400 * DAY));
+      expect((await read(b)).googlePlaceIdCheckedAt).toEqual(new Date(T0));
+
+      const refused = refresher({ ChIJerr_a_000001: new ConnectorError('paid_disabled', 'PAID_SERVICES_ENABLED is false') });
+      expect(await tick(refused)).toMatchObject({ checked: 0, stopped: 'paid_disabled' });
+      expect((await read(a)).googlePlaceId).toBe('ChIJerr_a_000001');
+    });
+
+    it('asks about a few places per run, oldest first', async () => {
+      const r = refresher({});
+      await add('pid-batch-1', 'ChIJbatch_000001', 700);
+      await add('pid-batch-2', 'ChIJbatch_000002', 600);
+      expect((await tick(r, { batchLimit: 2 })).checked).toBe(2);
+      expect(r.asked).toEqual(['ChIJbatch_000001', 'ChIJbatch_000002']);
     });
   });
 

@@ -38,6 +38,8 @@ export interface SessionUser {
   email: string;
   displayName: string;
   role: 'owner' | 'admin' | 'moderator' | 'analyst' | 'viewer';
+  /** The owner requires two-factor for this role and this user has not set it up yet. */
+  twoFactorSetupRequired?: boolean;
 }
 
 /** The signed-in user, asked from the API on every page load; null when there is no valid session. */

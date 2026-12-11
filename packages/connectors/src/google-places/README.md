@@ -88,9 +88,26 @@ enforces as a quota. Free ID-only calls do not count against it.
 
 ## Place IDs change
 
-Google recommends refreshing stored place IDs older than 12 months. A Place Details call
-with the mask `id` does this at no charge (`detailsCost(['id'])` is zero). An obsolete ID
-returns `NOT_FOUND`. A refresh job belongs with the scheduler in M3.
+Re-checked on 12 Dec 2026 against the "Place IDs" page:
+
+- "Google recommends refreshing place IDs if they are more than 12 months old."
+- How: "by making a Place Details request, specifying only the place ID field". The page's
+  example for the new API is `GET /v1/places/PLACE_ID?fields=id`; we send the same mask in
+  the `X-Goog-FieldMask: id` header, as every other call here does.
+- Cost: "You can refresh Place IDs at no charge". The call is billed as "Place Details
+  Essentials (IDs Only)", priced at zero in the table above (`detailsCost(['id'])` is zero).
+- "The `NOT_FOUND` status code indicates that the specified place ID is obsolete."
+- The page says the API "may return a different place ID in the response" for some kinds
+  of place. It does **not** say outright that an obsolete ID answers with its replacement,
+  so the code handles both: a different `id` in the answer is stored as the new one, and
+  `NOT_FOUND` clears the stored ID for a person to look up again.
+- **Unconfirmed:** the HTTP status that carries `NOT_FOUND` is not on the page. The code
+  takes HTTP 404 (the usual mapping).
+
+`refreshPlaceId()` does this; the worker's daily job (`apps/worker/src/place-ids.ts`)
+calls it for IDs entered or confirmed more than 11 months ago. Like every call to this
+API it is refused while `PAID_SERVICES_ENABLED` is false, free or not: Google stays off
+until the operator switches it on.
 
 ## Configuration
 

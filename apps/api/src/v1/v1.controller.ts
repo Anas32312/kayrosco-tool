@@ -49,7 +49,8 @@ const FeedQuery = z
   })
   .strict();
 const TrendsQuery = z.object({ city: z.string().trim().min(1).max(100).optional(), period: z.enum(['1d', '7d', '30d']).default('7d') }).strict();
-const SearchQuery = z.object({ q: z.string().trim().min(2).max(200), lang: Lang, ...Paging }).strict();
+const SearchQuery = z.object({ q: z.string().trim().min(2).max(200), mode: z.enum(['text', 'semantic']).default('text'), minScore: z.coerce.number().min(0).max(1).default(0), lang: Lang, ...Paging }).strict();
+const SimilarQuery = z.object({ lang: Lang, limit: z.coerce.number().int().min(1).max(50).default(10) }).strict();
 
 /** The description of this API. No key needed, so tools can read it. */
 @Public()
@@ -105,10 +106,18 @@ export class V1Controller {
     return this.v1.trends(tenant(req), { city: q.city, days: Number.parseInt(q.period, 10) });
   }
 
+  @Get('content/:id/similar')
+  @Header('Cache-Control', CACHE)
+  @Header('Vary', 'X-API-Key, Authorization')
+  similar(@Req() req: KeyedRequest, @Param('id', new ZodPipe(z.uuid())) id: string, @Query(new ZodPipe(SimilarQuery)) q: z.infer<typeof SimilarQuery>) {
+    return this.v1.similar(tenant(req), id, { lang: q.lang, limit: q.limit });
+  }
+
   @Get('search')
   @Header('Cache-Control', CACHE)
   @Header('Vary', 'X-API-Key, Authorization')
   search(@Req() req: KeyedRequest, @Query(new ZodPipe(SearchQuery)) q: z.infer<typeof SearchQuery>) {
+    if (q.mode === 'semantic') return this.v1.semanticSearch(tenant(req), { text: q.q, lang: q.lang, limit: q.limit, offset: q.offset, minScore: q.minScore });
     return this.v1.search(tenant(req), { text: q.q, lang: q.lang, limit: q.limit, offset: q.offset });
   }
 }

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { COLLECT_JOB_OPTIONS, COLLECT_PRIORITY, COLLECT_QUEUE, type CollectJobPayload, type Source } from '@hub/core';
+import { COLLECT_JOB_OPTIONS, COLLECT_PRIORITY, COLLECT_QUEUE, EMBED_QUEUE, type CollectJobPayload, type Source } from '@hub/core';
 import type { RetentionRule } from '@hub/connectors';
 import type { Queue } from 'bullmq';
 
@@ -12,6 +12,9 @@ export const QUEUES = {
   webhooks: 'hub-webhooks',
   alerts: 'hub-alerts',
   purge: 'hub-purge',
+  placeIds: 'hub-place-ids',
+  /** Search phrases from the API, to be turned into vectors. */
+  embed: EMBED_QUEUE,
 } as const;
 
 /** Lower number runs first. "Run now" jumps the queue. */

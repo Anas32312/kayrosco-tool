@@ -17,6 +17,8 @@ const Slug = z
   .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, 'Use lower-case letters, digits and hyphens, e.g. "blue-eye"');
 const Aliases = z.array(z.string().trim().min(2).max(80)).max(30);
 const Optional = z.string().trim().max(120).nullable();
+/** Google's identifier for the place, e.g. ChIJ05IRjKHxEQ0RJLV_5NLdK2w. The only thing Google lets us store. */
+const GooglePlaceId = z.string().trim().regex(/^[A-Za-z0-9_-]{10,300}$/, 'A Google place ID is letters, digits, "-" and "_" only').nullable();
 const Fields = {
   names: Names,
   type: z.string().trim().min(2).max(40),
@@ -30,11 +32,11 @@ const Fields = {
 /** Latitude and longitude come as a pair: both given, or both left out (or both cleared). */
 const both = (v: { lat?: number | null | undefined; lon?: number | null | undefined }) => (v.lat === undefined) === (v.lon === undefined) && (v.lat == null) === (v.lon == null);
 const CreateBody = z
-  .object({ slug: Slug, ...Fields, city: Optional.optional(), region: Optional.optional(), lat: Fields.lat.optional(), lon: Fields.lon.optional(), aliases: Aliases.default([]) })
+  .object({ slug: Slug, ...Fields, city: Optional.optional(), region: Optional.optional(), lat: Fields.lat.optional(), lon: Fields.lon.optional(), aliases: Aliases.default([]), googlePlaceId: GooglePlaceId.optional() })
   .strict()
   .refine(both, { message: 'Give both latitude and longitude, or neither' });
 const UpdateBody = z
-  .object({ names: Names, type: Fields.type, city: Optional, region: Optional, lat: Fields.lat, lon: Fields.lon, aliases: Aliases, active: z.boolean() })
+  .object({ names: Names, type: Fields.type, city: Optional, region: Optional, lat: Fields.lat, lon: Fields.lon, aliases: Aliases, active: z.boolean(), googlePlaceId: GooglePlaceId })
   .partial()
   .strict()
   .refine((v) => Object.values(v).some((x) => x !== undefined), { message: 'Nothing to change' })
@@ -78,6 +80,8 @@ export class PlacesController {
           city: places.city,
           region: places.region,
           aliases: places.aliases,
+          googlePlaceId: places.googlePlaceId,
+          googlePlaceIdCheckedAt: places.googlePlaceIdCheckedAt,
           active: places.active,
           lat: sql<number | null>`ST_Y(${places.geom})`,
           lon: sql<number | null>`ST_X(${places.geom})`,
@@ -103,6 +107,8 @@ export class PlacesController {
           city: body.city ?? null,
           region: body.region ?? null,
           aliases: tidyAliases(body.aliases),
+          googlePlaceId: body.googlePlaceId ?? null,
+          googlePlaceIdCheckedAt: body.googlePlaceId ? new Date() : null,
           geom: body.lat != null && body.lon != null ? { x: body.lon, y: body.lat } : null,
         };
         const [row] = await tx.insert(places).values(values).returning({ id: places.id });
@@ -134,6 +140,11 @@ export class PlacesController {
       if (body.region !== undefined) set.region = body.region;
       if (body.aliases !== undefined) set.aliases = tidyAliases(body.aliases);
       if (body.active !== undefined) set.active = body.active;
+      if (body.googlePlaceId !== undefined && body.googlePlaceId !== before.googlePlaceId) {
+        set.googlePlaceId = body.googlePlaceId;
+        // Just entered by a person: counts as checked now.
+        set.googlePlaceIdCheckedAt = body.googlePlaceId ? new Date() : null;
+      }
       if (body.lat !== undefined && body.lon !== undefined) set.geom = body.lat === null || body.lon === null ? null : { x: body.lon, y: body.lat };
       await tx.update(places).set(set).where(eq(places.id, id));
       const changed = Object.keys(body).filter((k) => body[k as keyof typeof body] !== undefined);

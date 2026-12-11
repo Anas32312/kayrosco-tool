@@ -38,3 +38,14 @@ export function runNowJobId(targetId: string, at: Date): string {
 export function targetCollects(kind: WatchTargetKind, source: Source): boolean {
   return !(kind === 'place' && source === 'google_places');
 }
+
+/**
+ * Meaning-based search: the API asks the worker (which holds the embedding model) to turn
+ * a search phrase into a vector, and waits for the answer.
+ */
+export const EMBED_QUEUE = 'hub-embed';
+export interface EmbedJobPayload {
+  text: string;
+}
+/** `model` is null when embeddings are switched off in the worker. */
+export type EmbedJobResult = { model: string; vector: number[] } | { model: null };

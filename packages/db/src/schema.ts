@@ -113,6 +113,8 @@ export const places = pgTable(
     /** Other spellings and hashtags people use for the place ("ksamili", "ksamilbeach"). Used for place linking. */
     aliases: jsonb('aliases').$type<string[]>().notNull().default([]),
     googlePlaceId: text('google_place_id'),
+    /** When the Google place ID was entered or last confirmed. Google asks for a refresh after 12 months. */
+    googlePlaceIdCheckedAt: ts('google_place_id_checked_at'),
     osmId: text('osm_id'),
     active: boolean('active').notNull().default(true),
     createdAt: createdAt(),

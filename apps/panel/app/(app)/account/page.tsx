@@ -1,6 +1,7 @@
 'use client';
 
 import QRCode from 'qrcode';
+import { useRouter } from 'next/navigation';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useUser } from '@/components/shell';
 import { Badge, Button, Card, Field, Input, Notice, PageHeader } from '@/components/ui';
@@ -11,6 +12,8 @@ interface Status {
   enabled: boolean;
   enabledAt: string | null;
   recoveryCodesLeft: number;
+  /** The owner requires it for this user's role. */
+  required: boolean;
 }
 interface Setup {
   secret: string;
@@ -37,6 +40,7 @@ function TwoFactor() {
   const [codes, setCodes] = useState<string[]>();
   const [failure, setFailure] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const router = useRouter();
 
   // The picture is drawn in the browser: the secret is never sent to a QR service.
   useEffect(() => {
@@ -72,6 +76,7 @@ function TwoFactor() {
         {data && <Badge tone={data.enabled ? 'good' : 'warn'}>{data.enabled ? 'on' : 'off'}</Badge>}
       </div>
       <p className="max-w-2xl text-sm text-muted">With it on, signing in needs your password and a six-digit code from an authenticator app on your phone (Google Authenticator, Microsoft Authenticator, Aegis, 1Password…). A stolen password alone is then not enough.</p>
+      {data?.required && !data.enabled && <Notice tone="warn">Your organisation requires two-factor sign-in for your role. Set it up below; the rest of the panel opens as soon as it is on.</Notice>}
       {(failure ?? error) && <Notice tone="bad">{failure ?? error}</Notice>}
       {codes && <RecoveryCodes codes={codes} onDone={() => setCodes(undefined)} />}
 
@@ -99,6 +104,8 @@ function TwoFactor() {
                 const res = await api<{ recoveryCodes: string[] }>('auth/2fa/enable', { method: 'POST', body: { code: text(f, 'code') } });
                 setSetup(undefined);
                 setCodes(res.recoveryCodes);
+                // If the rest of the panel was held back until this was done, it opens now.
+                router.refresh();
               })
             }
             className="flex flex-wrap items-end gap-2"
@@ -120,14 +127,15 @@ function TwoFactor() {
             <Field label="Code from the app"><Input name="code" inputMode="numeric" autoComplete="one-time-code" required /></Field>
             <Button type="submit" disabled={busy}>Make new recovery codes</Button>
           </form>
-          <form
+          {data.required && <p className="text-sm text-muted">Two-factor is required for your role, so it cannot be switched off here.</p>}
+          {!data.required && <form
             onSubmit={(e) => void run(e, async (f) => void (await api('auth/2fa/disable', { method: 'POST', body: { password: f.get('password'), code: text(f, 'code') } })))}
             className="flex flex-wrap items-end gap-2"
           >
             <Field label="Your password"><Input name="password" type="password" autoComplete="current-password" required /></Field>
             <Field label="Code from the app, or a recovery code"><Input name="code" autoComplete="one-time-code" required /></Field>
             <Button type="submit" variant="danger" disabled={busy}>Switch two-factor off</Button>
-          </form>
+          </form>}
         </div>
       )}
     </section>

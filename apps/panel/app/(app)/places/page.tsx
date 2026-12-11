@@ -14,6 +14,8 @@ interface Place {
   city: string | null;
   region: string | null;
   aliases: string[];
+  googlePlaceId: string | null;
+  googlePlaceIdCheckedAt: string | null;
   active: boolean;
   lat: number | null;
   lon: number | null;
@@ -58,6 +60,7 @@ function PlaceDialog({ place, creating, onClose, onSaved }: { place: Place | und
       lat,
       lon,
       aliases: text('aliases').split(/[,\n]/).map((a) => a.trim()).filter(Boolean),
+      googlePlaceId: text('googlePlaceId') || null,
     };
     setBusy(true);
     setError(undefined);
@@ -106,6 +109,9 @@ function PlaceDialog({ place, creating, onClose, onSaved }: { place: Place | und
         </div>
         <Field label="Other spellings and hashtags" hint="Separated by commas. Used to recognise the place in collected content.">
           <Input name="aliases" defaultValue={place?.aliases.join(', ') ?? ''} placeholder="ksamili, ksamilbeach" />
+        </Field>
+        <Field label="Google place ID (optional)" hint="Google's own identifier for this place. Only the ID is stored; it is re-checked with Google once a year when the Google source is switched on.">
+          <Input name="googlePlaceId" defaultValue={place?.googlePlaceId ?? ''} placeholder="ChIJ…" autoComplete="off" spellCheck={false} />
         </Field>
         {error && <Notice tone="bad">{error}</Notice>}
         <div className="flex justify-end gap-2">

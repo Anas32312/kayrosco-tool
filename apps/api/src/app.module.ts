@@ -26,6 +26,7 @@ import { IntegrationsService } from './integrations/integrations.service.js';
 import { TakedownsController } from './takedowns/takedowns.controller.js';
 import { TakedownsService } from './takedowns/takedowns.service.js';
 import { ApiKeyGuard } from './v1/api-key.guard.js';
+import { QueryEmbedder, WorkerQueryEmbedder } from './v1/query-embedder.js';
 import { RateCounter, RedisRateCounter } from './v1/rate-counter.js';
 import { V1Controller, V1DocsController } from './v1/v1.controller.js';
 import { V1Service } from './v1/v1.service.js';
@@ -78,7 +79,7 @@ export class ContentModule {}
 export class GovernanceModule {}
 
 /** The public, API-key protected content API. */
-@Module({ controllers: [V1Controller, V1DocsController], providers: [V1Service, ApiKeyGuard, { provide: RateCounter, useClass: RedisRateCounter }] })
+@Module({ controllers: [V1Controller, V1DocsController], providers: [V1Service, ApiKeyGuard, { provide: RateCounter, useClass: RedisRateCounter }, { provide: QueryEmbedder, useClass: WorkerQueryEmbedder }] })
 export class V1Module {}
 
 @Module({

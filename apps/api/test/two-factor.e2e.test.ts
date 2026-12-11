@@ -57,7 +57,7 @@ describe.skipIf(!dbTestsEnabled())('two-factor sign-in', () => {
 
   it('is off to begin with, and needs a session', async () => {
     expect((await http().get('/admin/auth/2fa')).status).toBe(401);
-    expect((await http().get('/admin/auth/2fa').set(bearer(token))).body).toEqual({ enabled: false, enabledAt: null, recoveryCodesLeft: 0 });
+    expect((await http().get('/admin/auth/2fa').set(bearer(token))).body).toEqual({ enabled: false, enabledAt: null, recoveryCodesLeft: 0, required: false });
   });
 
   it('setup needs the password and returns a secret that is stored encrypted', async () => {
@@ -188,5 +188,96 @@ describe.skipIf(!dbTestsEnabled())('two-factor sign-in', () => {
     expect((await login(user)).status).toBe(200);
     const updates = await audits('user.update');
     expect(updates.some((a) => (a.after as { twoFactorReset?: boolean }).twoFactorReset === true && a.userId === owner.id)).toBe(true);
+  });
+
+  describe('required by the owner', () => {
+    let admin: TestUser;
+    let ownerToken: string, adminToken: string, ownerSecret: string, adminSecret: string;
+    const get = (path: string, t: string) => http().get(path).set(bearer(t));
+    const setRule = (rule: string, t: string) => http().patch('/admin/auth/security').set(bearer(t)).send({ requireTwoFactor: rule });
+    const enrol = async (u: TestUser, t: string) => {
+      const setup = await http().post('/admin/auth/2fa/setup').set(bearer(t)).send({ password: u.password });
+      expect(setup.status).toBe(200);
+      const key = setup.body.secret as string;
+      expect((await http().post('/admin/auth/2fa/enable').set(bearer(t)).send({ code: nextCode(key) })).status).toBe(200);
+      return key;
+    };
+
+    it('only an owner sets the rule, and only once they use two-factor themselves', async () => {
+      admin = await fx.user(tenant.id, 'admin');
+      ownerToken = (await login(owner)).body.accessToken as string;
+      adminToken = (await login(admin)).body.accessToken as string;
+      const viewerToken = (await login(viewer)).body.accessToken as string;
+
+      expect((await get('/admin/auth/security', ownerToken)).body).toMatchObject({ requireTwoFactor: 'none', enrolledUsers: 0, waitingUsers: 0 });
+      expect((await get('/admin/auth/security', viewerToken)).status).toBe(403);
+      expect((await setRule('everyone', viewerToken)).status).toBe(403);
+      expect((await setRule('everyone', adminToken)).status).toBe(403);
+      expect((await setRule('sometimes', ownerToken)).status).toBe(400);
+      // The owner has no two-factor yet: requiring it of others is refused.
+      const early = await setRule('admins', ownerToken);
+      expect(early.status).toBe(400);
+      expect(early.body.message).toMatch(/your own account first/);
+
+      ownerSecret = await enrol(owner, ownerToken);
+      const set = await setRule('admins', ownerToken);
+      expect(set.status).toBe(200);
+      // The admin is the one person the rule now holds back.
+      expect(set.body).toMatchObject({ requireTwoFactor: 'admins', enrolledUsers: 1, waitingUsers: 1 });
+    });
+
+    it('a user it is required of can sign in, but reaches only their account until it is set up', async () => {
+      adminToken = (await login(admin)).body.accessToken as string;
+      const me = await get('/admin/auth/me', adminToken);
+      expect(me.status).toBe(200);
+      expect(me.body.twoFactorSetupRequired).toBe(true);
+      for (const path of ['/admin/users', '/admin/places', '/admin/audit-log', '/admin/auth/security']) {
+        const res = await get(path, adminToken);
+        expect(res.status, path).toBe(403);
+        expect(res.body.twoFactorSetupRequired, path).toBe(true);
+      }
+      expect((await http().post('/admin/users').set(bearer(adminToken)).send({ email: 'x@example.al', displayName: 'X', role: 'viewer', password: 'a-long-password-1' })).status).toBe(403);
+      expect((await get('/admin/auth/2fa', adminToken)).body).toMatchObject({ enabled: false, required: true });
+
+      adminSecret = await enrol(admin, adminToken);
+      expect((await get('/admin/users', adminToken)).status).toBe(200);
+      expect((await get('/admin/auth/me', adminToken)).body.twoFactorSetupRequired).toBeUndefined();
+      expect((await get('/admin/auth/security', ownerToken)).body).toMatchObject({ enrolledUsers: 2, waitingUsers: 0 });
+    });
+
+    it('where it is required it cannot be switched off by the user; roles it is not required of are untouched', async () => {
+      const off = await http().post('/admin/auth/2fa/disable').set(bearer(adminToken)).send({ password: admin.password, code: nextCode(adminSecret) });
+      expect(off.status).toBe(403);
+      expect((await row(admin.id)).totpEnabledAt).not.toBeNull();
+
+      const modToken = (await login(user)).body.accessToken as string;
+      expect((await get('/admin/auth/2fa', modToken)).body).toMatchObject({ enabled: false, required: false });
+      expect((await get('/admin/places', modToken)).status).toBe(200);
+    });
+
+    it('"everyone" holds every role; another tenant is not affected', async () => {
+      expect((await setRule('everyone', ownerToken)).body).toMatchObject({ requireTwoFactor: 'everyone' });
+      const modToken = (await login(user)).body.accessToken as string;
+      expect((await get('/admin/places', modToken)).status).toBe(403);
+      expect((await get('/admin/auth/me', modToken)).body.twoFactorSetupRequired).toBe(true);
+      const otherToken = (await login(otherOwner)).body.accessToken as string;
+      expect((await get('/admin/users', otherToken)).status).toBe(200);
+      expect((await get('/admin/auth/security', otherToken)).body.requireTwoFactor).toBe('none');
+    });
+
+    it('after a reset for a lost phone the user must set it up again; lifting the rule frees everyone', async () => {
+      expect((await http().patch(`/admin/users/${admin.id}`).set(bearer(ownerToken)).send({ resetTwoFactor: true })).status).toBe(200);
+      // The reset ended the admin's session; they sign in with the password alone and are held again.
+      expect((await get('/admin/users', adminToken)).status).toBe(401);
+      adminToken = (await login(admin)).body.accessToken as string;
+      expect((await get('/admin/users', adminToken)).status).toBe(403);
+
+      expect((await setRule('none', ownerToken)).body).toMatchObject({ requireTwoFactor: 'none', waitingUsers: 0 });
+      expect((await get('/admin/users', adminToken)).status).toBe(200);
+      const changes = await audits('auth.2fa_policy');
+      expect(changes.map((a) => (a.after as { requireTwoFactor: string }).requireTwoFactor).sort()).toEqual(['admins', 'everyone', 'none']);
+      expect(changes.every((a) => a.userId === owner.id)).toBe(true);
+      void ownerSecret;
+    });
   });
 });

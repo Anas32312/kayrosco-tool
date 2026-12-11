@@ -10,6 +10,7 @@
  * - `off`: no embeddings are stored.
  */
 import { createHash } from 'node:crypto';
+import type { EmbedJobPayload, EmbedJobResult } from '@hub/core';
 import { tokens } from './text.js';
 
 export const EMBEDDING_DIMENSIONS = 1024;
@@ -121,4 +122,17 @@ export function createEmbedder(config: EmbeddingsConfig): Embedder | undefined {
     ...(config.EMBEDDINGS_MODEL && { model: config.EMBEDDINGS_MODEL }),
     ...(config.EMBEDDINGS_CACHE_DIR && { cacheDir: config.EMBEDDINGS_CACHE_DIR }),
   });
+}
+
+/**
+ * A search phrase from the API becomes a vector here, with the same model that embedded
+ * the content, so the two can be compared. The phrase is not stored or logged.
+ */
+export async function processEmbedJob(embedder: Embedder | undefined, payload: EmbedJobPayload): Promise<EmbedJobResult> {
+  if (!embedder) return { model: null };
+  const text = typeof payload.text === 'string' ? payload.text.trim().slice(0, 500) : '';
+  if (!text) throw new Error('nothing to embed');
+  const [vector] = await embedder.embed([text], 'query');
+  if (!vector) throw new Error('the embedder returned nothing');
+  return { model: embedder.model, vector };
 }

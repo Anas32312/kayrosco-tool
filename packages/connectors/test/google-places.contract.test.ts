@@ -132,6 +132,45 @@ describe('google_places.api contract', () => {
     expect(cost).toEqual(NO_COST);
   });
 
+  describe('place ID refresh', () => {
+    const answering = (route: FakeRoute) => {
+      const { http, requests } = fakeHttp([route]);
+      return { c: new GooglePlacesApiConnector({ spend: PAID_ON, apiKey: API_KEY, http }), requests };
+    };
+
+    it('asks for the id and nothing else (the free SKU), with the key in a header', async () => {
+      const { c, requests } = answering(() => ({ body: { id: PLACE_ID } }));
+      let cost: Money = NO_COST;
+      expect(await c.refreshPlaceId(PLACE_ID, { onUsage: (m) => (cost = addMoney(cost, m)) })).toEqual({ status: 'current' });
+      expect(requests).toHaveLength(1);
+      expect(requests[0]!.method).toBe('GET');
+      expect(requests[0]!.url.pathname).toBe(`/v1/places/${PLACE_ID}`);
+      expect(requests[0]!.url.search).toBe('');
+      expect(requests[0]!.headers['X-Goog-FieldMask']).toBe('id');
+      expect(requests[0]!.headers['X-Goog-Api-Key']).toBe(API_KEY);
+      expect(cost).toEqual(NO_COST);
+    });
+
+    it('a different id in the answer is the new id', async () => {
+      const { c } = answering(() => ({ body: { id: 'ChIJnew_id_for_the_place' } }));
+      expect(await c.refreshPlaceId(PLACE_ID)).toEqual({ status: 'changed', id: 'ChIJnew_id_for_the_place' });
+    });
+
+    it('NOT_FOUND means the id is obsolete; other failures are errors, not verdicts', async () => {
+      expect(await answering(() => ({ status: 404, body: { error: { status: 'NOT_FOUND' } } })).c.refreshPlaceId(PLACE_ID)).toEqual({ status: 'obsolete' });
+      await expect(answering(() => ({ status: 500, body: {} })).c.refreshPlaceId(PLACE_ID)).rejects.toMatchObject({ kind: 'transient' });
+      await expect(answering(() => ({ status: 403, body: {} })).c.refreshPlaceId(PLACE_ID)).rejects.toMatchObject({ kind: 'forbidden' });
+      await expect(answering(() => ({ body: {} })).c.refreshPlaceId(PLACE_ID)).rejects.toBeInstanceOf(ConnectorError);
+    });
+
+    it('is refused while paid services are off, free or not: nothing is sent', async () => {
+      const { http, requests } = fakeHttp([() => ({ body: { id: PLACE_ID } })]);
+      const c = new GooglePlacesApiConnector({ apiKey: API_KEY, http });
+      await expect(c.refreshPlaceId(PLACE_ID)).rejects.toMatchObject({ kind: 'paid_disabled' });
+      expect(requests).toHaveLength(0);
+    });
+  });
+
   it('health uses the free ids-only search', async () => {
     const { http, requests } = fakeHttp(routes);
     expect((await new GooglePlacesApiConnector({ spend: PAID_ON, apiKey: API_KEY, http }).health()).ok).toBe(true);

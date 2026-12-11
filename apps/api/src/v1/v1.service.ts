@@ -2,6 +2,7 @@ import { SUMMARY_LANGUAGES, type SummaryLanguage } from '@hub/core';
 import { authors, contentItems, contentSources, engagementSnapshots, enrichments, places, and, asc, desc, eq, inArray, sql, type SQL, type Tx } from '@hub/db';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Database } from '../db/database.js';
+import { QueryEmbedder } from './query-embedder.js';
 import { effectiveEnrichment, type EnrichmentView } from '../review/review.service.js';
 
 export type Lang = SummaryLanguage;
@@ -44,7 +45,10 @@ export interface Period {
 
 @Injectable()
 export class V1Service {
-  constructor(private readonly database: Database) {}
+  constructor(
+    private readonly database: Database,
+    private readonly embedder: QueryEmbedder,
+  ) {}
 
   // ------------------------------------------------------------------ places
 
@@ -254,8 +258,7 @@ export class V1Service {
 
   /**
    * Full-text search over title and text of published items, accent-insensitive.
-   * Semantic (meaning-based) search is not served here: it needs the embedding model in
-   * the API process, which is left for later. See docs/adr/0010-content-api.md.
+   * For search by meaning see semanticSearch below.
    */
   async search(tenantId: string, q: { text: string; lang: Lang; limit: number; offset: number }) {
     return this.database.withTenant(tenantId, async (tx) => {
@@ -272,6 +275,66 @@ export class V1Service {
         .offset(q.offset);
       const [count] = await tx.select({ total: sql<number>`count(*)::int` }).from(contentItems).where(and(live, match));
       return { query: q.text, mode: 'text' as const, items: await this.present(tx, rows, q.lang), total: count?.total ?? 0, limit: q.limit, offset: q.offset };
+    });
+  }
+
+  /**
+   * Search by meaning: "where can I swim with small children" finds a video titled "Calm
+   * shallow beach in Ksamil". The phrase becomes a vector (computed by our own worker, see
+   * query-embedder.ts) and published items are ordered by how close their vector is.
+   *
+   * Every published item is compared (an exact scan), which is right for tens of thousands
+   * of items. Beyond that, add an approximate index; see docs/adr/0013.
+   */
+  async semanticSearch(tenantId: string, q: { text: string; lang: Lang; limit: number; offset: number; minScore: number }) {
+    const { model, vector } = await this.embedder.embed(q.text);
+    const found = await this.nearest(tenantId, { model, vector: sql`${JSON.stringify(vector)}::vector`, lang: q.lang, limit: q.limit, offset: q.offset, minScore: q.minScore });
+    return { query: q.text, mode: 'semantic' as const, model, ...found, limit: q.limit, offset: q.offset };
+  }
+
+  /** Published items closest in meaning to one published item. No model is needed: both vectors are already stored. */
+  async similar(tenantId: string, id: string, q: { lang: Lang; limit: number }) {
+    const source = await this.database.withTenant(tenantId, (tx) =>
+      tx.execute<{ embedding_model: string }>(sql`
+        select e.embedding_model from enrichments e join content_items c on c.id = e.content_item_id
+        where c.id = ${id} and c.status = 'published' and e.embedding is not null and e.embedding_model is not null
+        order by e.created_at desc limit 1`),
+    );
+    const model = source.rows[0]?.embedding_model;
+    if (!model) {
+      const [exists] = await this.database.withTenant(tenantId, (tx) => tx.select({ id: contentItems.id }).from(contentItems).where(and(live, eq(contentItems.id, id))));
+      if (!exists) throw new NotFoundException('Content not found');
+      return { id, model: null, items: [], total: 0, limit: q.limit };
+    }
+    const vector = sql`(select e.embedding from enrichments e where e.content_item_id = ${id} and e.embedding_model = ${model} and e.embedding is not null order by e.created_at desc limit 1)`;
+    const found = await this.nearest(tenantId, { model, vector, lang: q.lang, limit: q.limit, offset: 0, minScore: 0, except: id });
+    return { id, model, ...found, limit: q.limit };
+  }
+
+  /** Published items by closeness (cosine) to a vector, among items embedded with the same model. */
+  private async nearest(tenantId: string, q: { model: string; vector: SQL; lang: Lang; limit: number; offset: number; minScore: number; except?: string }) {
+    return this.database.withTenant(tenantId, async (tx) => {
+      const scored = sql`
+        select c.id, max(1 - (e.embedding <=> ${q.vector})) as score
+        from content_items c join enrichments e on e.content_item_id = c.id
+        where c.status = 'published' and e.embedding is not null and e.embedding_model = ${q.model}
+          ${q.except ? sql`and c.id <> ${q.except}` : sql``}
+        group by c.id`;
+      const hits = await tx.execute<{ id: string; score: number; total: number }>(sql`
+        select id, score::float8 as score, (count(*) over ())::int as total
+        from (${scored}) s where score >= ${q.minScore}
+        order by score desc, id limit ${q.limit} offset ${q.offset}`);
+      const ids = hits.rows.map((h) => h.id);
+      let total = hits.rows[0]?.total ?? 0;
+      if (ids.length === 0 && q.offset > 0) {
+        const count = await tx.execute<{ total: number }>(sql`select count(*)::int as total from (${scored}) s where score >= ${q.minScore}`);
+        total = count.rows[0]?.total ?? 0;
+      }
+      const rows = ids.length ? await tx.select().from(contentItems).where(and(live, inArray(contentItems.id, ids))) : [];
+      const byId = new Map((await this.present(tx, rows, q.lang)).map((item) => [item.id, item]));
+      // Three decimals: the number orders results, it is not a probability.
+      const items = hits.rows.flatMap((h) => (byId.has(h.id) ? [{ ...byId.get(h.id)!, score: Math.round(h.score * 1000) / 1000 }] : []));
+      return { items, total };
     });
   }
 }

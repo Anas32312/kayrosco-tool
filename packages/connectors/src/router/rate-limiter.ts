@@ -10,6 +10,13 @@ export interface RateLimitOptions {
 export const DEFAULT_RATE_LIMIT: RateLimitOptions = { maxPerMinute: 60, minPerMinute: 1, recoveryFactor: 1.05 };
 
 export type Sleep = (ms: number) => Promise<void>;
+
+/**
+ * Hands out call slots for a key across several worker processes: given the gap wanted
+ * between calls, answers how long this caller must wait for its slot. Without one (or when
+ * it fails) each process spaces only its own calls.
+ */
+export type SlotCoordinator = (key: string, intervalMs: number) => Promise<number>;
 export const realSleep: Sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -24,6 +31,7 @@ export class AdaptiveRateLimiter {
     private readonly options: RateLimitOptions = DEFAULT_RATE_LIMIT,
     private readonly now: () => number = Date.now,
     private readonly sleep: Sleep = realSleep,
+    private readonly coordinate?: (intervalMs: number) => Promise<number>,
   ) {
     this.rate = options.maxPerMinute;
   }
@@ -34,6 +42,15 @@ export class AdaptiveRateLimiter {
 
   /** Wait for the next free slot. Resolves immediately when the limiter is idle. */
   async acquire(): Promise<void> {
+    if (this.coordinate) {
+      try {
+        const wait = await this.coordinate(60_000 / this.rate);
+        if (wait > 0) await this.sleep(wait);
+        return;
+      } catch {
+        // The shared store is away: space our own calls, as a single process would.
+      }
+    }
     const now = this.now();
     const slot = Math.max(now, this.nextSlotAt);
     this.nextSlotAt = slot + 60_000 / this.rate;
@@ -59,6 +76,8 @@ export class RateLimiters {
   private readonly limiters = new Map<string, AdaptiveRateLimiter>();
   private readonly overrides = new Map<string, Partial<RateLimitOptions>>();
   private readonly ceilings = new Map<string, number>();
+  /** Set by the worker when several processes share one provider key and one address. */
+  coordinator: SlotCoordinator | undefined;
 
   constructor(
     private readonly defaults: RateLimitOptions = DEFAULT_RATE_LIMIT,
@@ -75,7 +94,7 @@ export class RateLimiters {
   for(key: string): AdaptiveRateLimiter {
     let limiter = this.limiters.get(key);
     if (!limiter) {
-      limiter = new AdaptiveRateLimiter(this.optionsFor(key), this.now, this.sleep);
+      limiter = new AdaptiveRateLimiter(this.optionsFor(key), this.now, this.sleep, (intervalMs) => (this.coordinator ? this.coordinator(key, intervalMs) : Promise.reject(new Error('no coordinator'))));
       this.limiters.set(key, limiter);
     }
     return limiter;

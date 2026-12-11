@@ -64,4 +64,4 @@ A third alert channel kind, `email`, next to Slack and Telegram. Mail goes over 
 
 ## Still open
 
-Single worker process (router state is in process), no semantic search endpoint, Google place-ID refresh, no live provider call made yet, two-factor not yet mandatory for any role.
+At the time: single worker process, no semantic search endpoint, Google place-ID refresh, two-factor not mandatory. All four were closed in M9 (ADR 0013). No live provider call has been made yet.

@@ -1,11 +1,11 @@
-import { createSpendPolicy } from '@hub/core';
+import { createSpendPolicy, type EmbedJobPayload, type EmbedJobResult } from '@hub/core';
 import { createDb, loadRootEnv } from '@hub/db';
 import { Queue, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import { pino } from 'pino';
 import { createPlaywrightRenderer } from './browser.js';
 import { processCollectJob } from './collect.js';
-import { createEmbedder } from './pipeline/embeddings.js';
+import { createEmbedder, processEmbedJob } from './pipeline/embeddings.js';
 import { processEnrichJob } from './pipeline/enrich.js';
 import { createEnrichmentProvider } from './pipeline/enrichment.js';
 import { processIngestJob } from './pipeline/ingest.js';
@@ -15,11 +15,12 @@ import { mailerFromEnv } from '@hub/mail';
 import { runAlertTick } from './alerts.js';
 import { runEngagementTick } from './engagement.js';
 import { runPurgeTick } from './purge.js';
+import { runPlaceIdRefreshTick, type PlaceIdRefresher } from './place-ids.js';
 import { runWebhookTick } from './webhooks.js';
 import { Metrics } from './metrics.js';
 import { BullJobQueue, QUEUES, type CollectPayload, type EnrichPayload, type IngestPayload } from './queue.js';
 import { buildRegistry } from './registry.js';
-import { RedisStateStorage, createSharedState, loadState, saveState } from './router-state.js';
+import { RedisSharedStore, RedisStateStorage, RouterSync, createSharedState, loadState, saveState } from './router-state.js';
 import { runSchedulerTick } from './scheduler.js';
 
 async function main(): Promise<void> {
@@ -46,6 +47,9 @@ async function main(): Promise<void> {
 
   const storage = new RedisStateStorage(redis);
   if (await loadState(shared, storage)) log.info('router state restored');
+  // Several worker processes may run side by side: quota, pacing, circuits and rates are shared through Redis.
+  const sync = new RouterSync(shared, new RedisSharedStore(redis));
+  await sync.pull();
 
   const metrics = new Metrics({ defaults: true });
   const metricsServer = config.WORKER_METRICS_PORT ? await metrics.serve(config.WORKER_METRICS_PORT, config.WORKER_METRICS_HOST) : undefined;
@@ -74,6 +78,10 @@ async function main(): Promise<void> {
   await webhookQueue.upsertJobScheduler('tick', { every: 30_000 }, tick);
   await alertQueue.upsertJobScheduler('tick', { every: 5 * 60_000 }, tick);
   await purgeQueue.upsertJobScheduler('tick', { every: 15 * 60_000 }, tick);
+  // Once a day: confirm Google place IDs that are nearly a year old. Does nothing while Google is off.
+  const placeIdQueue = new Queue(QUEUES.placeIds, connection);
+  await placeIdQueue.upsertJobScheduler('tick', { every: 24 * 3_600_000 }, tick);
+  const google = registry.connectors.find((c) => c.id === 'google_places.api') as (PlaceIdRefresher & { id: string }) | undefined;
 
   const workers = [
     new Worker(
@@ -90,7 +98,7 @@ async function main(): Promise<void> {
       QUEUES.collect,
       async (job) => {
         const outcome = await processCollectJob(
-          { db, queue, raw, connectors: registry.connectors, shared, storage, metrics, spend, now: Date.now, maxItems: config.COLLECT_MAX_ITEMS, enableNewConnectors: config.CONNECTORS_ENABLE_NEW },
+          { db, queue, raw, connectors: registry.connectors, shared, storage, sync, metrics, spend, now: Date.now, maxItems: config.COLLECT_MAX_ITEMS, enableNewConnectors: config.CONNECTORS_ENABLE_NEW },
           job.data,
         );
         log.info({ ...job.data, outcome }, 'collect job');
@@ -122,11 +130,23 @@ async function main(): Promise<void> {
       { ...connection, concurrency: config.ENRICH_CONCURRENCY },
     ),
     new Worker(
+      QUEUES.placeIds,
+      async () => {
+        const result = await runPlaceIdRefreshTick({ db, refresher: google && typeof google.refreshPlaceId === 'function' ? google : undefined, now: Date.now });
+        if (result.checked || result.failed || result.stopped) log.info(result, 'google place id check');
+        return result;
+      },
+      { ...connection, concurrency: 1 },
+    ),
+    new Worker<EmbedJobPayload, EmbedJobResult>(QUEUES.embed, (job) => processEmbedJob(embedder, job.data), { ...connection, concurrency: 2 }),
+    new Worker(
       QUEUES.engagement,
       async () => {
+        await sync.pull();
         const result = await runEngagementTick({ db, connectors: registry.connectors, shared, metrics, spend, now: Date.now });
         // The refresh spends shared quota too.
         await saveState(shared, storage);
+        await sync.push();
         if (result.refreshed || result.missing || result.deferred) log.info(result, 'engagement tick');
         return result;
       },
@@ -168,7 +188,7 @@ async function main(): Promise<void> {
     stopping = true;
     log.info({ signal }, 'shutting down');
     await Promise.all(workers.map((w) => w.close()));
-    await Promise.all([schedulerQueue.close(), collectQueue.close(), ingestQueue.close(), enrichQueue.close(), engagementQueue.close(), webhookQueue.close(), alertQueue.close(), purgeQueue.close()]);
+    await Promise.all([schedulerQueue.close(), collectQueue.close(), ingestQueue.close(), enrichQueue.close(), engagementQueue.close(), webhookQueue.close(), alertQueue.close(), purgeQueue.close(), placeIdQueue.close()]);
     raw.close();
     await renderer?.close();
     metricsServer?.close();

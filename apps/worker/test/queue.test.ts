@@ -3,7 +3,7 @@ import { Queue, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { BullJobQueue, InMemoryJobQueue, PRIORITY, ingestJobId, type CollectPayload, type IngestPayload } from '../src/queue.js';
-import { RedisStateStorage, createSharedState, loadState, saveState } from '../src/router-state.js';
+import { RedisSharedStore, RedisStateStorage, RouterSync, createSharedState, loadState, saveState } from '../src/router-state.js';
 
 const ingest = (externalId: string, over: Partial<IngestPayload> = {}): IngestPayload => ({
   tenantId: 't1',
@@ -110,6 +110,51 @@ describe.skipIf(!process.env.REDIS_URL)('BullMQ on Redis', () => {
     expect(after.breakers.for('flaky').state()).toBe('open');
     expect(after.quotas.remaining('metered', 'units')).toBe(3);
     expect(after.limiters.snapshot()).toEqual(before.limiters.snapshot());
+  });
+
+  it('two worker processes share quota, circuits and call pacing through the real Redis', async () => {
+    const prefix = `test:router-sync:${suffix}`;
+    const limits = [{ bucket: 'units', perDay: 100, resetTimeZone: 'America/Los_Angeles' }];
+    const slept: number[] = [];
+    const make = () => {
+      const state = createSharedState(Date.now, async (ms) => void slept.push(ms));
+      state.quotas.setLimits('metered', limits);
+      return { state, sync: new RouterSync(state, new RedisSharedStore(redis), Date.now, prefix) };
+    };
+    const a = make();
+    const b = make();
+    try {
+      a.state.quotas.consume('metered', [{ bucket: 'units', units: 60 }]);
+      b.state.quotas.consume('metered', [{ bucket: 'units', units: 30 }]);
+      for (let i = 0; i < 5; i++) a.state.breakers.for('flaky').onFailure();
+      await a.sync.push();
+      await new Promise((r) => setTimeout(r, 100));
+      await b.sync.pull();
+      await a.sync.pull();
+      expect(a.sync.errors + b.sync.errors).toBe(0);
+      expect(b.state.quotas.remaining('metered', 'units')).toBe(10);
+      expect(a.state.quotas.remaining('metered', 'units')).toBe(10);
+      expect(b.state.breakers.for('flaky').state()).toBe('open');
+
+      b.state.quotas.markExhausted('metered', ['units']);
+      await new Promise((r) => setTimeout(r, 100));
+      await a.sync.pull();
+      expect(a.state.quotas.remaining('metered', 'units')).toBe(0);
+
+      // One call every 2 seconds for this key, whichever process makes it.
+      a.state.limiters.configure('paced', { maxPerMinute: 30 });
+      b.state.limiters.configure('paced', { maxPerMinute: 30 });
+      await a.state.limiters.for('paced').acquire();
+      await b.state.limiters.for('paced').acquire();
+      await a.state.limiters.for('paced').acquire();
+      expect(slept).toHaveLength(2);
+      expect(slept[0]).toBeGreaterThan(1_800);
+      expect(slept[0]).toBeLessThanOrEqual(2_000);
+      expect(slept[1]).toBeGreaterThan(3_800);
+    } finally {
+      const keys = await redis.keys(`${prefix}:*`);
+      if (keys.length) await redis.del(...keys);
+    }
   });
 
   it('an unreadable snapshot means a clean start, not a crash', async () => {

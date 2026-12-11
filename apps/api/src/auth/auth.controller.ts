@@ -1,9 +1,12 @@
-import { Body, Controller, Get, HttpCode, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Patch, Post } from '@nestjs/common';
 import { z } from 'zod';
 import { ZodPipe } from '../common/zod.pipe.js';
 import { AuthService, type LoginResult } from './auth.service.js';
 import { TwoFactorService } from './two-factor.service.js';
-import { Authenticated, ClientIp, CurrentUser, Public, type AuthUser } from './decorators.js';
+import { TWO_FACTOR_RULES } from '@hub/core';
+import { AllowedDuringTwoFactorSetup, Authenticated, ClientIp, CurrentUser, Public, RequirePermission, type AuthUser } from './decorators.js';
+
+const SecurityBody = z.object({ requireTwoFactor: z.enum(TWO_FACTOR_RULES) }).strict();
 
 const LoginBody = z.object({
   email: z.email().max(320),
@@ -32,20 +35,38 @@ export class AuthController {
   }
 
   @Authenticated()
+  @AllowedDuringTwoFactorSetup()
   @Get('me')
   me(@CurrentUser() user: AuthUser): AuthUser {
     return user;
   }
 
+  // ------------------------------------------------------------------ who must use two-factor
+
+  @RequirePermission('users:read')
+  @Get('security')
+  security(@CurrentUser() user: AuthUser) {
+    return this.twoFactor.policy(user);
+  }
+
+  /** Owners only: it can lock every colleague out of everything but their account page. */
+  @RequirePermission('users:manage')
+  @Patch('security')
+  setSecurity(@CurrentUser() user: AuthUser, @Body(new ZodPipe(SecurityBody)) body: z.infer<typeof SecurityBody>, @ClientIp() ip: string | undefined) {
+    return this.twoFactor.setPolicy(user, body.requireTwoFactor, ip);
+  }
+
   // ------------------------------------------------------------------ two-factor sign-in
 
   @Authenticated()
+  @AllowedDuringTwoFactorSetup()
   @Get('2fa')
   twoFactorStatus(@CurrentUser() user: AuthUser) {
     return this.twoFactor.status(user);
   }
 
   @Authenticated()
+  @AllowedDuringTwoFactorSetup()
   @Post('2fa/setup')
   @HttpCode(200)
   twoFactorSetup(@CurrentUser() user: AuthUser, @Body(new ZodPipe(SetupBody)) body: z.infer<typeof SetupBody>) {
@@ -53,6 +74,7 @@ export class AuthController {
   }
 
   @Authenticated()
+  @AllowedDuringTwoFactorSetup()
   @Post('2fa/enable')
   @HttpCode(200)
   twoFactorEnable(@CurrentUser() user: AuthUser, @Body(new ZodPipe(CodeBody)) body: z.infer<typeof CodeBody>, @ClientIp() ip: string | undefined) {

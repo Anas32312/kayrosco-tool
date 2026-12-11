@@ -1,11 +1,11 @@
-import { can, isRole } from '@hub/core';
-import { users } from '@hub/db';
+import { can, isRole, twoFactorRequired } from '@hub/core';
+import { tenants, users } from '@hub/db';
 import { ForbiddenException, Injectable, UnauthorizedException, type CanActivate, type ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import { eq } from '@hub/db';
 import { Database } from '../db/database.js';
-import { ACCESS_KEY, type Access, type AuthedRequest } from './decorators.js';
+import { ACCESS_KEY, SETUP_KEY, type Access, type AuthedRequest } from './decorators.js';
 
 export interface TokenPayload {
   sub: string;
@@ -56,8 +56,11 @@ export class AuthGuard implements CanActivate {
           role: users.role,
           active: users.active,
           sessionsValidFrom: users.sessionsValidFrom,
+          totpEnabledAt: users.totpEnabledAt,
+          settings: tenants.settings,
         })
         .from(users)
+        .innerJoin(tenants, eq(tenants.id, users.tenantId))
         .where(eq(users.id, payload.sub)),
     );
     if (!user || !user.active || !isRole(user.role)) throw new UnauthorizedException('Account is not active');
@@ -65,7 +68,13 @@ export class AuthGuard implements CanActivate {
     if (user.sessionsValidFrom && (payload.ims ?? (payload.iat ?? 0) * 1000) < user.sessionsValidFrom.getTime()) {
       throw new UnauthorizedException('Signed out because the password or two-factor setting changed. Sign in again.');
     }
-    req.user = { id: user.id, tenantId: user.tenantId, email: user.email, displayName: user.displayName, role: user.role };
+    // The tenant may require two-factor for this role. Someone who has not set it up yet can
+    // sign in, but reaches nothing except their own account until they have.
+    const mustSetUp = !user.totpEnabledAt && twoFactorRequired(user.settings.requireTwoFactor, user.role);
+    req.user = { id: user.id, tenantId: user.tenantId, email: user.email, displayName: user.displayName, role: user.role, ...(mustSetUp && { twoFactorSetupRequired: true }) };
+    if (mustSetUp && !this.reflector.getAllAndOverride<boolean | undefined>(SETUP_KEY, [ctx.getHandler(), ctx.getClass()])) {
+      throw new ForbiddenException({ message: 'Two-factor sign-in is required for your role. Set it up under Account first.', twoFactorSetupRequired: true });
+    }
 
     if (!access) throw new ForbiddenException('This endpoint declares no access rule');
     if (access.kind === 'permission' && !can(user.role, access.permission)) {

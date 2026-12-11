@@ -54,3 +54,14 @@ export function canManageRole(actor: Role, subject: Role): boolean {
 export function isRole(value: unknown): value is Role {
   return typeof value === 'string' && (ROLES as readonly string[]).includes(value);
 }
+
+/** Who must use two-factor sign-in: nobody, owners and admins, or every user. */
+export const TWO_FACTOR_RULES = ['none', 'admins', 'everyone'] as const;
+export type TwoFactorRule = (typeof TWO_FACTOR_RULES)[number];
+
+/** Does this rule oblige a user with this role to have two-factor switched on? */
+export function twoFactorRequired(rule: TwoFactorRule | undefined, role: Role): boolean {
+  if (rule === 'everyone') return true;
+  if (rule === 'admins') return role === 'owner' || role === 'admin';
+  return false;
+}

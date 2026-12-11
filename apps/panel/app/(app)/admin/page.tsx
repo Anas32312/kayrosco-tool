@@ -11,6 +11,51 @@ import { useLoad } from '@/lib/use-load';
 interface UserRow { id: string; email: string; displayName: string; role: (typeof ROLES)[number]; active: boolean; twoFactor: boolean; lastLoginAt?: string | null }
 interface AuditRow { id: string; at: string; action: string; entity: string; entityId: string | null; userId: string | null; ip: string | null }
 
+interface Policy { requireTwoFactor: 'none' | 'admins' | 'everyone'; activeUsers: number; enrolledUsers: number; waitingUsers: number }
+
+/** Who must use two-factor sign-in. Everyone with access to this page sees it; only an owner changes it. */
+function SignInSecurity() {
+  const me = useUser();
+  const { data, error, reload } = useLoad<Policy>('auth/security');
+  const [err, setErr] = useState<string>();
+  const [saved, setSaved] = useState(false);
+  async function save(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setErr(undefined);
+    setSaved(false);
+    try {
+      await api('auth/security', { method: 'PATCH', body: { requireTwoFactor: new FormData(e.currentTarget).get('rule') } });
+      await reload();
+      setSaved(true);
+    } catch (x) {
+      setErr(errorText(x));
+    }
+  }
+  return (
+    <section aria-labelledby="security" className="space-y-3">
+      <h2 id="security" className="text-base font-semibold">Sign-in security</h2>
+      {(err ?? error) && <Notice tone="bad">{err ?? error}</Notice>}
+      {data && (
+        <Card className="max-w-2xl space-y-3 p-4">
+          <p className="text-sm">{data.enrolledUsers} of {data.activeUsers} active users have two-factor sign-in on.{data.waitingUsers > 0 ? ` ${data.waitingUsers} must still set it up; until they do they reach only their account page.` : ''}</p>
+          <form key={data.requireTwoFactor} onSubmit={save} className="flex flex-wrap items-end gap-2">
+            <Field label="Two-factor sign-in is required for" hint="A user it is required of signs in as usual, then must set it up before anything else opens.">
+              <Select name="rule" defaultValue={data.requireTwoFactor} disabled={me.role !== 'owner'}>
+                <option value="none">Nobody (each user decides)</option>
+                <option value="admins">Owners and admins</option>
+                <option value="everyone">Everyone</option>
+              </Select>
+            </Field>
+            {me.role === 'owner' && <Button type="submit" variant="primary">Save rule</Button>}
+            {saved && <span className="text-sm text-muted">Saved.</span>}
+          </form>
+          {me.role !== 'owner' && <p className="text-xs text-muted">Only an owner can change this.</p>}
+        </Card>
+      )}
+    </section>
+  );
+}
+
 function Users() {
   const me = useUser();
   const { data, error, reload } = useLoad<{ items: UserRow[] }>('users');
@@ -96,6 +141,7 @@ export default function AdminPage() {
     <div className="space-y-8">
       <PageHeader title="Team and audit" />
       {user.can('users:read') ? <Users /> : <Notice tone="warn">Your role cannot see users.</Notice>}
+      {user.can('users:read') && <SignInSecurity />}
       {user.can('audit:read') && <Audit />}
     </div>
   );

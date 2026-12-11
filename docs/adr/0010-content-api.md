@@ -10,7 +10,7 @@ Status: accepted.
 - **Only approved content.** Every query filters `status = 'published'`. Items taken down, rejected, in review or unpublished never appear.
 - **Shape.** Title, summary (the requested language, falling back to English then Albanian; a moderator's edit beats the machine's), category, link to the original, embed URL, platform thumbnail link, creator credit, place, engagement, sources. Nothing internal.
 - **Caching.** `Cache-Control: private, max-age=300, stale-while-revalidate=300`, `Vary: X-API-Key, Authorization`: the caller may keep an answer for five minutes. (Changed from `public` in M8: a shared cache that ignored `Vary` would have mixed tenants, see ADR 0012.)
-- **Search is text search**, accent-insensitive (`unaccent` + Postgres full text). **Semantic search is not served by the API.** It needs the local embedding model inside the API process; the embeddings are stored and the pipeline uses them for near-duplicates, but queries are not embedded at request time yet.
+- **Search is text search**, accent-insensitive (`unaccent` + Postgres full text). **Semantic search was not served by the API at this point (it is since M9, see ADR 0013).** It needed the local embedding model inside the API process; the embeddings are stored and the pipeline uses them for near-duplicates, but queries are not embedded at request time yet.
 - **Trends** compare the last 1/7/30 days with the same length before: rising hashtags, places, topics.
 - `GET /v1/openapi.json` is hand-written (no key needed); a test calls every documented path.
 

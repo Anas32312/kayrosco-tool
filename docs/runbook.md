@@ -25,6 +25,18 @@ Panel → Integrations → API keys → Create. Copy the key (shown once). `curl
 
 `scripts/deploy.sh` (backs up, rebuilds, restarts; refuses development secrets).
 
+## Require two-factor sign-in
+
+Team → Sign-in security → choose "Owners and admins" or "Everyone" → Save rule. You must have two-factor on yourself first. Users it applies to are taken to their Account page at their next click and reach nothing else until it is set up. To lift it, choose "Nobody".
+
+## More collection capacity
+
+`docker compose up -d --scale worker=3` runs three workers. They share quota, call pacing and circuit state through Redis, so the free YouTube quota and the per-site crawl rate hold for all of them together. Each worker needs about 0.5 GB more memory for the embedding model.
+
+## Search by meaning answers 503
+
+`/v1/search?mode=semantic` needs a running worker (it computes the phrase's vector) and Redis. Check `docker compose ps worker` and the worker log; the first search after a start can take a while because the model loads. `EMBEDDINGS_PROVIDER=off` switches it off on purpose. Text search is not affected.
+
 ## Someone lost their phone (two-factor)
 
 - They still have a recovery code: it works in place of the 6-digit code, once.

@@ -55,9 +55,25 @@ export const openApiDocument = {
     },
     '/v1/search': {
       get: {
-        summary: 'Text search (accent insensitive) over approved content',
-        parameters: [{ name: 'q', in: 'query', required: true, schema: { type: 'string', minLength: 2 } }, lang, limit, offset],
-        responses: ok('SearchResult'),
+        summary: 'Search approved content: by words (mode=text, accent insensitive) or by meaning (mode=semantic)',
+        description:
+          'mode=semantic orders items by closeness of meaning to the phrase, in any of the supported languages, and adds a "score" (0 to 1, higher is closer) to each item. Use minScore to cut weak matches. It answers 503 when the embedding worker is not running; mode=text always works.',
+        parameters: [
+          { name: 'q', in: 'query', required: true, schema: { type: 'string', minLength: 2, maxLength: 200 } },
+          { name: 'mode', in: 'query', schema: { type: 'string', enum: ['text', 'semantic'], default: 'text' } },
+          { name: 'minScore', in: 'query', description: 'mode=semantic only', schema: { type: 'number', minimum: 0, maximum: 1, default: 0 } },
+          lang,
+          limit,
+          offset,
+        ],
+        responses: { ...ok('SearchResult'), 503: { description: 'mode=semantic only: the embedding worker did not answer, or embeddings are switched off' } },
+      },
+    },
+    '/v1/content/{id}/similar': {
+      get: {
+        summary: 'Approved items closest in meaning to one item, each with a "score"',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }, lang, { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 50, default: 10 } }],
+        responses: ok('SimilarResult'),
       },
     },
   },
@@ -94,7 +110,14 @@ export const openApiDocument = {
       },
       Trends: { type: 'object', properties: { period: { type: 'string' }, city: { type: 'string', nullable: true }, hashtags: { type: 'array', items: { $ref: '#/components/schemas/TrendEntry' } }, places: { type: 'array', items: { $ref: '#/components/schemas/TrendEntry' } }, topics: { type: 'array', items: { $ref: '#/components/schemas/TrendEntry' } } } },
       TrendEntry: { type: 'object', properties: { name: { type: 'string' }, count: { type: 'integer' }, previous: { type: 'integer' }, change: { type: 'integer' } } },
-      SearchResult: { allOf: [{ $ref: '#/components/schemas/ContentList' }, { type: 'object', properties: { query: { type: 'string' }, mode: { type: 'string', enum: ['text'] } } }] },
+      SearchResult: {
+        allOf: [
+          { $ref: '#/components/schemas/ContentList' },
+          { type: 'object', properties: { query: { type: 'string' }, mode: { type: 'string', enum: ['text', 'semantic'] }, model: { type: 'string', description: 'mode=semantic: the embedding model used' }, items: { type: 'array', items: { $ref: '#/components/schemas/ScoredContent' } } } },
+        ],
+      },
+      ScoredContent: { allOf: [{ $ref: '#/components/schemas/Content' }, { type: 'object', properties: { score: { type: 'number', description: 'Closeness of meaning, 0 to 1. Present in mode=semantic and in /similar.' } } }] },
+      SimilarResult: { type: 'object', properties: { id: { type: 'string', format: 'uuid' }, model: { type: 'string', nullable: true }, items: { type: 'array', items: { $ref: '#/components/schemas/ScoredContent' } }, total: { type: 'integer' }, limit: { type: 'integer' } } },
     },
   },
   'x-webhooks': {
